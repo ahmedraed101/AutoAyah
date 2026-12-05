@@ -1,4 +1,5 @@
 import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import archiver from "archiver";
@@ -51,6 +52,7 @@ import { isTerminal, RenderQueue } from "./queue.js";
 import { SeriesService } from "./series.js";
 import { buildProps, getServeUrl, renderJob } from "./render.js";
 import { DbStore, type ApiKeys } from "./stores.js";
+import { accessToken, connectTokens, consentUrl, newState, uploadVideo, type StoredTokens } from "./youtube.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = loadEnv();
@@ -83,6 +85,16 @@ function qfCreds() {
   if (!clientId || !clientSecret) return null;
   return { clientId, clientSecret, env: env.QF_ENV };
 }
+
+/** The Google OAuth client saved in Settings; YouTube publishing needs it plus a connected account. */
+function googleClient() {
+  const keys = store.getKeys();
+  return keys.googleClientId && keys.googleClientSecret
+    ? { clientId: keys.googleClientId, clientSecret: keys.googleClientSecret }
+    : null;
+}
+
+const youtubeTokens = () => store.getJson<StoredTokens>("google_tokens");
 
 function resolver() {
   return createResolver({ cache, qf: qfCreds(), dataDir: env.dataDir });
@@ -225,6 +237,8 @@ app.get(
       showDownloads: env.showDownloads,
       hasPassword: Boolean(env.APP_PASSWORD),
       qfConnected: Boolean(qfCreds()),
+      youtubeConnected: Boolean(googleClient() && youtubeTokens()?.refreshToken),
+      youtubeChannel: youtubeTokens()?.channel ?? null,
       publicUrl: env.PUBLIC_URL,
       capabilities: await resolver().capabilities(),
       limits: {
@@ -395,7 +409,7 @@ app.get("/api/published", (_req, res) => {
 });
 
 // API keys (self-hosted)
-const KEY_NAMES = ["pexels", "unsplash", "pixabay", "freesound", "qfClientId", "qfClientSecret"] as const;
+const KEY_NAMES = ["pexels", "unsplash", "pixabay", "freesound", "qfClientId", "qfClientSecret", "googleClientId", "googleClientSecret"] as const;
 app.get("/api/keys", (_req, res) => {
   if (env.storageMode !== "db") return void res.json({ storage: "browser" });
   const keys = store.getKeys();
@@ -428,6 +442,74 @@ app.post(
     };
     if (!creds.clientId || !creds.clientSecret) throw new Error("QF credentials required");
     res.json(await testQfConnection(creds));
+  }),
+);
+
+// YouTube publishing (self-hosted): sign in once with Google, then upload finished renders from this server.
+const oauthStates = new Map<string, number>();
+app.get(
+  "/api/youtube/connect",
+  handle(async (_req, res) => {
+    if (!requireDbStorage(res)) return;
+    const client = googleClient();
+    if (!client) throw new Error("Save the Google Client ID and Secret first, then connect");
+    for (const [state, at] of oauthStates) if (at < Date.now() - 600_000) oauthStates.delete(state);
+    const state = newState();
+    oauthStates.set(state, Date.now());
+    res.redirect(consentUrl(client, env.PUBLIC_URL, state));
+  }),
+);
+app.get(
+  "/api/youtube/callback",
+  handle(async (req, res) => {
+    // Google redirects a browser here: failures go back to Settings with the message, never as JSON.
+    const fail = (message: string) => res.redirect(`/settings?youtube=error&message=${encodeURIComponent(message)}`);
+    if (env.storageMode !== "db") return fail("YouTube publishing needs self-hosted (database) storage");
+    const client = googleClient();
+    const { code, error, state } = req.query;
+    if (typeof error === "string" && error) return fail(error);
+    if (!client || typeof code !== "string" || typeof state !== "string" || !oauthStates.get(state)) {
+      return fail("The sign-in attempt expired or is invalid — try again");
+    }
+    oauthStates.delete(state);
+    try {
+      const tokens = await connectTokens(client, env.PUBLIC_URL, code);
+      if (!tokens.refreshToken) return fail("Google returned no refresh token — connect with the account that owns the channel");
+      store.setJson("google_tokens", tokens);
+      res.redirect("/settings?youtube=connected");
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }),
+);
+app.delete("/api/youtube/token", (_req, res) => {
+  if (env.storageMode === "db") store.deleteJson("google_tokens");
+  res.json({ ok: true });
+});
+app.post(
+  "/api/youtube/upload",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const body = z
+      .object({
+        jobId: z.string().min(1),
+        title: z.string().trim().min(1).max(100),
+        description: z.string().max(5000).optional(),
+        tags: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+        privacyStatus: z.enum(["private", "unlisted", "public"]).default("unlisted"),
+      })
+      .parse(req.body ?? {});
+    const client = googleClient();
+    const stored = youtubeTokens();
+    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
+    const job = queue.get(body.jobId);
+    const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
+    if (!file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
+    const { token, stored: refreshed } = await accessToken(client, stored);
+    store.setJson("google_tokens", refreshed);
+    const video = await uploadVideo(token, await readFile(file), body);
+    // The tick is the point: the video shows up as published, with its real watch link.
+    res.json({ ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }), videoId: video.id });
   }),
 );
 

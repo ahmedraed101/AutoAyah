@@ -10,6 +10,8 @@ export type ApiKeys = {
   freesound?: string;
   qfClientId?: string;
   qfClientSecret?: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
 };
 
 export class DbStore {
@@ -96,11 +98,28 @@ export class DbStore {
   }
 
   setKeys(keys: ApiKeys) {
-    const now = new Date().toISOString();
+    this.setJson("api_keys", keys);
+  }
+
+  getJson<T>(key: string): T | null {
+    const row = this.db.getSecret(key);
+    if (!row) return null;
+    try {
+      return JSON.parse(decrypt(this.appSecret, row.value_enc)) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  setJson(key: string, value: unknown) {
     this.db.upsertSecret({
-      key: "api_keys",
-      value_enc: encrypt(this.appSecret, JSON.stringify(keys)),
-      updated_at: now,
+      key,
+      value_enc: encrypt(this.appSecret, JSON.stringify(value)),
+      updated_at: new Date().toISOString(),
     });
+  }
+
+  deleteJson(key: string) {
+    this.db.deleteSecret(key);
   }
 }

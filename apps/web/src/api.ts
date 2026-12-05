@@ -125,4 +125,7 @@ export const api = {
     json<Upload>("/api/uploads", { method: "PUT", body: JSON.stringify(body) }),
   clearUpload: (jobId: string, platform: PlatformId) => json<{ ok: boolean }>(`/api/uploads/${jobId}/${platform}`, { method: "DELETE" }),
   published: () => json<{ items: { job: Job; uploads: Upload[] }[] }>("/api/published"),
+  youtubeDisconnect: () => json<{ ok: boolean }>("/api/youtube/token", { method: "DELETE" }),
+  youtubeUpload: (body: { jobId: string; title: string; description?: string; tags?: string[]; privacyStatus: "private" | "unlisted" | "public" }) =>
+    json<Upload & { videoId: string }>("/api/youtube/upload", { method: "POST", body: JSON.stringify(body) }),
 };

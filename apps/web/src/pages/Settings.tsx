@@ -4,7 +4,16 @@ import { api } from "../api";
 import { browserStore } from "../browserStore";
 import { useEditor } from "../store";
 
-const EMPTY = { pexels: "", unsplash: "", pixabay: "", freesound: "", qfClientId: "", qfClientSecret: "" };
+const EMPTY = {
+  pexels: "",
+  unsplash: "",
+  pixabay: "",
+  freesound: "",
+  qfClientId: "",
+  qfClientSecret: "",
+  googleClientId: "",
+  googleClientSecret: "",
+};
 type KeyName = keyof typeof EMPTY;
 
 function KeyLink({ href, text }: { href: string; text: string }) {
@@ -26,6 +35,7 @@ export function Settings() {
   const [savedKeys, setSavedKeys] = useState<Partial<Record<KeyName, boolean>>>({});
   const [status, setStatus] = useState<string>();
   const [qfMsg, setQfMsg] = useState<string>();
+  const [ytMsg, setYtMsg] = useState<string>();
 
   const loadStatus = async () => {
     if (browser) {
@@ -41,6 +51,17 @@ export function Settings() {
     if (appConfig) void loadStatus().catch((e: Error) => setStatus(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appConfig?.storageMode]);
+
+  // The Google sign-in lands back on /settings with its outcome in the query.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const outcome = params.get("youtube");
+    if (outcome === "connected") setStatus(t("connected"));
+    const message = params.get("message");
+    if (outcome === "error" && message) setYtMsg(message);
+    if (outcome) window.history.replaceState({}, "", "/settings");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const save = async () => {
     if (browser) await browserStore.setKeys(keys);
@@ -66,6 +87,12 @@ export function Settings() {
   const testQf = async () => {
     const r = await api.testQf({ qfClientId: keys.qfClientId || undefined, qfClientSecret: keys.qfClientSecret || undefined });
     setQfMsg(r.message);
+  };
+
+  const disconnectYouTube = async () => {
+    await api.youtubeDisconnect();
+    setAppConfig(await api.config());
+    setYtMsg(undefined);
   };
 
   const field = (k: KeyName, label: string, secret = true, hint?: ReactNode) => (
@@ -132,6 +159,46 @@ export function Settings() {
           </button>
         </div>
         {qfMsg ? <p className="notice">{qfMsg}</p> : null}
+      </section>
+
+      <section className="section">
+        <h2>
+          {t("youtube")}
+          {appConfig?.youtubeConnected ? <span className="pill ok">{t("connected")}</span> : null}
+        </h2>
+        <p className="page-intro">
+          {appConfig?.youtubeChannel ? t("connectedAs", { channel: appConfig.youtubeChannel }) : t("youtubeIntro")}
+        </p>
+        {browser ? (
+          <p className="page-intro">{t("youtubeNeedsServer")}</p>
+        ) : (
+          <>
+            <div className="fields">
+              {field("googleClientId", "Client ID", false, <KeyLink href="https://console.cloud.google.com/apis/credentials" text={t("googleConsoleHint")} />)}
+              {field("googleClientSecret", "Client Secret")}
+            </div>
+            <p className="field-hint" dir="ltr">
+              {t("redirectUri")}: {appConfig?.publicUrl}/api/youtube/callback
+            </p>
+            <div className="btn-row">
+              {appConfig?.youtubeConnected ? (
+                <button type="button" className="btn btn-quiet danger" onClick={() => void disconnectYouTube().catch((e: Error) => setYtMsg(e.message))}>
+                  {t("disconnect")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  disabled={!savedKeys.googleClientId || !savedKeys.googleClientSecret}
+                  onClick={() => (window.location.href = "/api/youtube/connect")}
+                >
+                  {t("youtubeConnect")}
+                </button>
+              )}
+            </div>
+            {ytMsg ? <p className="notice error">{ytMsg}</p> : null}
+          </>
+        )}
       </section>
 
       <div className="save-bar">

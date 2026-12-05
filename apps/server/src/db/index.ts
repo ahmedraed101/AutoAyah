@@ -238,6 +238,10 @@ export class Db {
       .run(row.key, row.value_enc, row.updated_at);
   }
 
+  deleteSecret(key: string) {
+    this.raw.prepare("DELETE FROM secrets WHERE key = ?").run(key);
+  }
+
   // Verdicts
   getVerdict(id: string): VerdictRow | undefined {
     return this.raw.prepare("SELECT * FROM media_verdicts WHERE id = ?").get(id) as VerdictRow | undefined;

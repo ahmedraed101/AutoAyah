@@ -137,6 +137,38 @@ export function openApiSpec(publicUrl: string) {
       "/api/published": {
         get: { summary: "Hand-made finished renders (not part of a series) with their upload ticks", responses: { "200": { description: "{ items }" } } },
       },
+      "/api/youtube/connect": {
+        get: { summary: "Start the Google sign-in for YouTube publishing (redirects to Google)", responses: { "302": { description: "Google consent screen" } } },
+      },
+      "/api/youtube/callback": {
+        get: { summary: "Finish the Google sign-in; stores the refresh token (Google redirects a browser here)", responses: { "302": { description: "Back to /settings" } } },
+      },
+      "/api/youtube/token": {
+        delete: { summary: "Disconnect the YouTube account", responses: { "200": { description: "{ ok }" } } },
+      },
+      "/api/youtube/upload": {
+        post: {
+          summary: "Upload a finished MP4 render to the connected channel and record the youtube upload tick",
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["jobId", "title"],
+                  properties: {
+                    jobId: { type: "string" },
+                    title: { type: "string" },
+                    description: { type: "string" },
+                    tags: { type: "array", items: { type: "string" } },
+                    privacyStatus: { type: "string", enum: ["private", "unlisted", "public"] },
+                  },
+                },
+              },
+            },
+          },
+          responses: { "200": { description: "Upload with the watch link" } },
+        },
+      },
       "/mcp": { post: { summary: "Model Context Protocol endpoint (JSON-RPC 2.0, streamable HTTP, stateless)", responses: { "200": { description: "JSON-RPC response" } } } },
     },
     components: { schemas: { VideoConfig: videoConfigJsonSchema, Job: jobJsonSchema } },

@@ -193,6 +193,10 @@ export const AppConfigSchema = z.object({
   showDownloads: z.boolean(),
   hasPassword: z.boolean(),
   qfConnected: z.boolean(),
+  /** Google/YouTube: an account is connected and uploads can be published. */
+  youtubeConnected: z.boolean(),
+  /** Channel title of the connected account, when there is one. */
+  youtubeChannel: z.string().nullable().optional(),
   publicUrl: z.string(),
   capabilities: z.object({
     wordTimings: z.boolean(),

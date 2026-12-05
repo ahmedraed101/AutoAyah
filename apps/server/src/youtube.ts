@@ -1,0 +1,162 @@
+import { randomBytes } from "node:crypto";
+
+const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
+const YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos";
+
+export type GoogleClient = { clientId: string; clientSecret: string };
+
+/** What sits in the store's `google_tokens` secret: the refresh token Google gave at connect time. */
+export type StoredTokens = {
+  refreshToken?: string;
+  accessToken?: string;
+  /** Epoch ms when the access token expires. */
+  expiresAt?: number;
+  /** Channel title, for the "Connected as" label. */
+  channel?: string;
+};
+
+export const redirectUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, "")}/api/youtube/callback`;
+
+/** Ties the callback to the browser that started the connect; lives ten minutes in memory. */
+export const newState = () => randomBytes(16).toString("hex");
+
+/** Google's consent screen for this app's client, asking for the right to upload videos. */
+export function consentUrl(client: GoogleClient, publicUrl: string, state: string): string {
+  const params = new URLSearchParams({
+    client_id: client.clientId,
+    redirect_uri: redirectUri(publicUrl),
+    response_type: "code",
+    scope: "https://www.googleapis.com/auth/youtube.upload",
+    access_type: "offline",
+    prompt: "consent",
+    state,
+  });
+  return `${GOOGLE_AUTH_URL}?${params}`;
+}
+
+type TokenResponse = { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
+
+async function postTokens(body: Record<string, string>): Promise<TokenResponse> {
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(body),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const data = (await res.json().catch(() => ({}))) as TokenResponse;
+  if (!res.ok) throw new Error(`Google sign-in failed: ${data.error_description ?? data.error ?? `HTTP ${res.status}`}`);
+  return data;
+}
+
+const expiry = (seconds?: number) => Date.now() + (seconds ?? 3600) * 1000;
+
+/** First-time connect: exchange the consent code for tokens, and remember which channel they upload to. */
+export async function connectTokens(client: GoogleClient, publicUrl: string, code: string): Promise<StoredTokens> {
+  const data = await postTokens({
+    code,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    redirect_uri: redirectUri(publicUrl),
+    grant_type: "authorization_code",
+  });
+  if (!data.access_token) throw new Error("Google returned no access token");
+  const channel = await channelOf(data.access_token).catch(() => undefined);
+  return { refreshToken: data.refresh_token, accessToken: data.access_token, expiresAt: expiry(data.expires_in), channel };
+}
+
+/** A valid access token; the stored one is refreshed (and written back) when it has run out. */
+export async function accessToken(
+  client: GoogleClient,
+  stored: StoredTokens,
+): Promise<{ token: string; stored: StoredTokens }> {
+  if (stored.accessToken && (stored.expiresAt ?? 0) > Date.now() + 60_000) return { token: stored.accessToken, stored };
+  if (!stored.refreshToken) throw new Error("YouTube is not connected: no refresh token on file");
+  const data = await postTokens({
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    refresh_token: stored.refreshToken,
+    grant_type: "refresh_token",
+  });
+  if (!data.access_token) throw new Error("Google returned no access token");
+  const next: StoredTokens = { ...stored, accessToken: data.access_token, expiresAt: expiry(data.expires_in) };
+  return { token: data.access_token, stored: next };
+}
+
+/** The channel the token uploads to. */
+export async function channelOf(token: string): Promise<string> {
+  const res = await fetch(`${YOUTUBE_API}/channels?part=snippet&mine=true`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(await apiError("YouTube channel lookup", res));
+  const data = (await res.json()) as { items?: { snippet?: { title?: string } }[] };
+  return data.items?.[0]?.snippet?.title ?? "";
+}
+
+export type UploadMeta = {
+  title: string;
+  description?: string;
+  tags?: string[];
+  privacyStatus: "private" | "unlisted" | "public";
+};
+
+/**
+ * Resumable upload: open a session with the video's metadata, then send the file in ~8 MB chunks so a slow
+ * connection never sits inside one request (and a dropped one could resume from the last acknowledged byte).
+ */
+export async function uploadVideo(token: string, file: Buffer, meta: UploadMeta): Promise<{ id: string; url: string }> {
+  const init = await fetch(`${YOUTUBE_UPLOAD}?uploadType=resumable&part=snippet,status`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+      "X-Upload-Content-Type": "video/mp4",
+      "X-Upload-Content-Length": String(file.length),
+    },
+    body: JSON.stringify({
+      snippet: {
+        title: meta.title,
+        description: meta.description ?? "",
+        tags: meta.tags?.length ? meta.tags : undefined,
+        categoryId: "27",
+      },
+      status: { privacyStatus: meta.privacyStatus, selfDeclaredMadeForKids: false },
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!init.ok) throw new Error(await apiError("YouTube upload", init));
+  const location = init.headers.get("location");
+  if (!location) throw new Error("YouTube returned no upload session");
+
+  const chunk = 8 * 1024 * 1024;
+  for (let start = 0; start < file.length; start += chunk) {
+    const end = Math.min(start + chunk, file.length) - 1;
+    const res = await fetch(location, {
+      method: "PUT",
+      headers: { "Content-Type": "video/mp4", "Content-Range": `bytes ${start}-${end}/${file.length}` },
+      body: file.subarray(start, end + 1),
+      signal: AbortSignal.timeout(15 * 60_000),
+    });
+    // 308 = "keep going"; 200/201 carries the finished video.
+    if (res.status === 200 || res.status === 201) {
+      const video = (await res.json().catch(() => ({}))) as { id?: string };
+      if (!video.id) throw new Error("YouTube returned no video id");
+      return { id: video.id, url: `https://youtu.be/${video.id}` };
+    }
+    if (res.status !== 308) throw new Error(await apiError("YouTube upload", res));
+  }
+  throw new Error("The render file is empty");
+}
+
+async function apiError(what: string, res: Response): Promise<string> {
+  const text = await res.text().catch(() => "");
+  try {
+    const data = JSON.parse(text) as { error?: { message?: string; errors?: { reason?: string }[] } };
+    const reason = data.error?.errors?.[0]?.reason;
+    return `${what} failed: ${reason ? `${reason} — ` : ""}${data.error?.message ?? `HTTP ${res.status}`}`;
+  } catch {
+    return `${what} failed: HTTP ${res.status}`;
+  }
+}
