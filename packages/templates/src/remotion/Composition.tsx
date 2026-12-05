@@ -180,6 +180,7 @@ function SpanSlides({ layout, backgrounds, basmala, surahNames, fps, ...rest }: 
     highlightedWordIndex: state.highlightedWordIndex,
     tafsirPageIndex: state.tafsirPageIndex,
     tafsirOpacity: state.tafsirOpacity,
+    ayahOpacity: state.ayahSwap,
     ayahProgress: state.slide.durationInFrames > 0 ? state.local / state.slide.durationInFrames : 0,
     followFrom: samePage ? prev!.slide.ayah.number : undefined,
     followMix,

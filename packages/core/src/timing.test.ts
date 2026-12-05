@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { VideoConfigSchema } from "./schemas.js";
 import { DEFAULT_AYAH_GAP_SECONDS, buildTimeline, paginateTafsir } from "./timing.js";
-import type { ResolvedClip } from "./schemas.js";
+import type { ResolvedAyah, ResolvedClip } from "./schemas.js";
 
 const clip: ResolvedClip = {
   surah: 1,
@@ -90,5 +90,70 @@ describe("buildTimeline", () => {
     });
     const tl = buildTimeline(config, { ...clip, ayat: [clip.ayat[0]!] });
     expect(tl.slides[0]!.durationInSeconds).toBeCloseTo(12, 0);
+  });
+});
+
+describe("buildTimeline tafsir passages", () => {
+  const ayahOf = (number: number, tafsir: string | undefined, audioSeconds: number): ResolvedAyah => ({
+    number,
+    text: `آية ${number}`,
+    tafsir,
+    audioUrl: `https://example.com/${number}.mp3`,
+    audioSeconds,
+  });
+
+  it("gives the ayat of one passage its pages, timed across the passage", () => {
+    // Long enough for two card pages; ayat 1-3 explain together, ayah 4 stands alone.
+    const passage = Array.from({ length: 100 }, () => "كلمة").join(" ");
+    const passageClip: ResolvedClip = {
+      surah: 37,
+      surahName: "الصافات",
+      ayat: [ayahOf(1, passage, 8), ayahOf(2, passage, 5), ayahOf(3, passage, 4), ayahOf(4, "تفسير مستقل", 6)],
+    };
+    const config = VideoConfigSchema.parse({
+      surah: 37,
+      from: 1,
+      to: 4,
+      reciter: "Alafasy_128kbps",
+      mode: "ayah",
+      timing: { mode: "continuous" },
+    });
+    const tl = buildTimeline(config, passageClip);
+    const [a, b, c, d] = tl.slides;
+    expect(a!.tafsirPages).toEqual(b!.tafsirPages);
+    expect(b!.tafsirPages).toEqual(c!.tafsirPages);
+    expect(a!.tafsirPages.length).toBeGreaterThan(1);
+    expect([a!.tafsirGroup, b!.tafsirGroup, c!.tafsirGroup]).toEqual([0, 0, 0]);
+    expect(d!.tafsirGroup).toBe(3);
+    expect(a!.tafsirPageOffset).toBe(0);
+    expect(b!.tafsirPageOffset).toBe(a!.durationInFrames);
+    expect(c!.tafsirPageOffset).toBe(a!.durationInFrames + b!.durationInFrames);
+    expect(c!.tafsirPagesFrames).toBe(a!.durationInFrames + b!.durationInFrames + c!.durationInFrames);
+    expect(d!.tafsirPageOffset).toBeUndefined();
+    expect(d!.tafsirPagesFrames).toBeUndefined();
+  });
+
+  it("holds the reading pause once per passage, spread over its ayat", () => {
+    // 24 words at 120 wpm = 12 s for the whole passage — 4 s per ayah, not 12 s per ayah.
+    const passage = Array.from({ length: 24 }, () => "كلمة").join(" ");
+    const passageClip: ResolvedClip = {
+      surah: 37,
+      surahName: "الصافات",
+      ayat: [ayahOf(1, passage, 2), ayahOf(2, passage, 2), ayahOf(3, passage, 2)],
+    };
+    const config = VideoConfigSchema.parse({
+      surah: 37,
+      from: 1,
+      to: 3,
+      reciter: "Alafasy_128kbps",
+      mode: "ayahTafsir",
+      timing: { mode: "reading", readingSpeed: "verySlow" },
+    });
+    const tl = buildTimeline(config, passageClip);
+    expect(tl.slides[0]!.durationInSeconds).toBeCloseTo(4 + DEFAULT_AYAH_GAP_SECONDS, 1);
+    expect(tl.slides[1]!.durationInSeconds).toBeCloseTo(4 + DEFAULT_AYAH_GAP_SECONDS, 1);
+    expect(tl.slides[1]!.durationInSeconds).toBeLessThan(12);
+    expect(tl.totalSeconds).toBeLessThan(13);
+    expect(tl.slides[1]!.ayah.tafsir).toBe(passage);
   });
 });

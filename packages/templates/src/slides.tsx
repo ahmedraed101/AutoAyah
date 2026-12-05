@@ -18,6 +18,8 @@ export type SlideProps = {
   /** Which tafsir page is visible, and its fade (0–1). */
   tafsirPageIndex?: number;
   tafsirOpacity?: number;
+  /** Fade of the ayah column (0–1) while one tafsir passage hands over between its ayat. */
+  ayahOpacity?: number;
   /** Background is a photo/video: put content on a readable panel. */
   overMedia?: boolean;
   mushafPage?: NonNullable<ResolvedClip["mushafPages"]>[number];
@@ -517,6 +519,7 @@ function AyahPage({ props, p, width, height, base }: { props: SlideProps; p: Pal
         alignSelf: "center",
         width,
         height,
+        opacity: props.ayahOpacity ?? 1,
         boxSizing: "border-box",
         display: "flex",
         flexDirection: "column",

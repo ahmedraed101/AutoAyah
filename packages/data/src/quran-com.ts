@@ -169,7 +169,10 @@ export async function fetchChapterAudio(client: ContentClient, reciterId: number
   };
 }
 
-/** Tafsir text per ayah number. Tafsirs that explain several ayat together repeat that text for each of them. */
+/**
+ * Tafsir text per ayah number, as the API lists it. An entry with empty text takes the previous entry's. A passage
+ * that explains several ayat together is listed once, under the first of them — `expandGroupedTafsir` repeats it.
+ */
 export async function fetchTafsirChapter(client: ContentClient, tafsirId: number, chapter: number): Promise<Record<number, string>> {
   const out: Record<number, string> = {};
   let last = "";
@@ -188,6 +191,25 @@ export async function fetchTafsirChapter(client: ContentClient, tafsirId: number
       return out;
     }
   }
+}
+
+/**
+ * Repeats a Quran.com tafsir passage for every ayah it explains. The API lists such a passage once, under its first
+ * ayah, and the next entry starts several ayat later (Al-Muyassar's 37:1 covers 37:1-4, then comes 37:5), so each
+ * passage runs from its own ayah to the one before the next — to `totalAyahs` for the last — keyed by verse number,
+ * never by the order the entries arrived in. Ayat already present keep their own text.
+ */
+export function expandGroupedTafsir(texts: Record<number, string>, totalAyahs?: number): Record<number, string> {
+  const out: Record<number, string> = { ...texts };
+  const starts = Object.keys(texts).map(Number).sort((a, b) => a - b);
+  for (let i = 0; i < starts.length; i++) {
+    const from = starts[i]!;
+    const next = starts[i + 1];
+    // A passage runs to the ayah before the next one; the last runs to the surah's end when it is known.
+    const to = next != null ? next - 1 : (totalAyahs ?? from);
+    for (let n = from + 1; n <= to; n++) if (out[n] == null) out[n] = texts[from]!;
+  }
+  return out;
 }
 
 export async function fetchTranslationChapter(client: ContentClient, translationId: number, chapter: number): Promise<Record<number, string>> {

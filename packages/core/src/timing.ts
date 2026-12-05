@@ -8,6 +8,12 @@ export type Slide = {
   durationInFrames: number;
   durationInSeconds: number;
   tafsirPages: string[];
+  /** Slide index where this ayah's tafsir passage begins; ayat of one passage share it. */
+  tafsirGroup?: number;
+  /** This slide's offset (frames) within its passage's page timeline; absent when the slide stands alone. */
+  tafsirPageOffset?: number;
+  /** Total frames of the passage's page timeline; absent when the slide stands alone. */
+  tafsirPagesFrames?: number;
   backgroundIndex: number;
 };
 
@@ -64,25 +70,27 @@ function readingSeconds(tafsir: string | undefined, speed: keyof typeof READING_
   return (words(tafsir) / wpm) * 60;
 }
 
-function ayahDuration(ayah: ResolvedAyah, config: VideoConfig): number {
-  const { timing } = config;
-  const override = holdOverride(timing, ayah.surah ?? config.surah, ayah.number, config.surah);
-  if (override != null) return Math.max(ayah.audioSeconds, override);
+/** Seconds an ayah is held before any reading pause: its recitation, or an explicit hold override. */
+function baseSeconds(ayah: ResolvedAyah, config: VideoConfig): number {
+  const override = holdOverride(config.timing, ayah.surah ?? config.surah, ayah.number, config.surah);
+  return override != null ? Math.max(ayah.audioSeconds, override) : ayah.audioSeconds;
+}
 
-  if (timing.mode === "continuous") {
-    return ayah.audioSeconds;
-  }
-
-  // reading mode with tafsir
-  const read = readingSeconds(ayah.tafsir, timing.readingSpeed);
-  return Math.max(ayah.audioSeconds, read);
+/** A tafsir passage covering several consecutive ayat (same surah, same text) shows once across them. */
+function passagesOf(ayat: ResolvedAyah[], config: VideoConfig): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  ayat.forEach((ayah, i) => {
+    const last = out[out.length - 1];
+    if (last && last.to === i - 1 && ayah.tafsir && ayat[last.from]!.tafsir === ayah.tafsir && (ayat[last.from]!.surah ?? config.surah) === (ayah.surah ?? config.surah)) {
+      last.to = i;
+    } else out.push({ from: i, to: i });
+  });
+  return out;
 }
 
 export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline {
   const warnings: string[] = [];
   const aspect = ASPECT_RATIOS[config.aspectRatio as AspectRatio] ?? ASPECT_RATIOS["9:16"];
-  const slides: Slide[] = [];
-  let frame = 0;
 
   if (isMushafMode(config.mode) && clip.ayat.some((a) => !a.page)) {
     warnings.push("Mushaf page data is missing for some ayat. Those slides use Ayah + Tafsir.");
@@ -95,14 +103,40 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
   }
 
   const gap = clip.audioGapSeconds ?? DEFAULT_AYAH_GAP_SECONDS;
+  const ayat = clip.ayat;
+  const passages = passagesOf(ayat, config);
+
+  const hold = ayat.map((a) => baseSeconds(a, config));
+  if (config.timing.mode === "reading") {
+    // One reading pause per passage, spread over its ayat in proportion to their holds; overridden ayat keep theirs.
+    for (const p of passages) {
+      const read = readingSeconds(ayat[p.from]!.tafsir, config.timing.readingSpeed);
+      const free: number[] = [];
+      let total = 0;
+      for (let i = p.from; i <= p.to; i++) {
+        if (holdOverride(config.timing, ayat[i]!.surah ?? config.surah, ayat[i]!.number, config.surah) == null) {
+          free.push(i);
+          total += hold[i]!;
+        }
+      }
+      if (free.length && read > total) {
+        const factor = read / total;
+        for (const i of free) hold[i] = hold[i]! * factor;
+      }
+    }
+  }
+
+  const pageChars = isMushafMode(config.mode) ? MUSHAF_TAFSIR_PAGE_CHARS : (TAFSIR_PAGE_CHARS[config.aspectRatio as AspectRatio] ?? 240);
+  const pageBudget = tafsirPageChars(pageChars, config.style.tafsirFontSize ?? TAFSIR_BASE_SIZE);
+
+  const slides: Slide[] = [];
+  let frame = 0;
   let seconds = 0;
-  for (const ayah of clip.ayat) {
+  ayat.forEach((ayah, i) => {
     // Slides are placed on the running total so frame rounding never opens a gap between back-to-back ayat.
-    seconds += Math.max(0.5, ayahDuration(ayah, config) + (ayah.run ? 0 : gap));
+    seconds += Math.max(0.5, hold[i]! + (ayah.run ? 0 : gap));
     const durationInFrames = Math.max(1, Math.round(seconds * FPS) - frame);
     const durationInSeconds = durationInFrames / FPS;
-    const pageChars = isMushafMode(config.mode) ? MUSHAF_TAFSIR_PAGE_CHARS : (TAFSIR_PAGE_CHARS[config.aspectRatio as AspectRatio] ?? 240);
-    const tafsirPages = paginateTafsir(ayah.tafsir ?? "", tafsirPageChars(pageChars, config.style.tafsirFontSize ?? TAFSIR_BASE_SIZE));
 
     // Background segments are numbered within the first surah; later surahs keep the last matching one.
     const inFirstSurah = (ayah.surah ?? config.surah) === config.surah;
@@ -115,10 +149,24 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
       startFrame: frame,
       durationInFrames,
       durationInSeconds,
-      tafsirPages,
+      tafsirPages: paginateTafsir(ayah.tafsir ?? "", pageBudget),
       backgroundIndex: bgIndex === -1 ? 0 : bgIndex,
     });
     frame += durationInFrames;
+  });
+
+  // Ayat of one passage share its pages, timed across the passage as a whole — one show, divided by its time.
+  for (const p of passages) {
+    const first = slides[p.from]!;
+    const spanFrames = slides[p.to]!.startFrame + slides[p.to]!.durationInFrames - first.startFrame;
+    for (let i = p.from; i <= p.to; i++) {
+      slides[i]!.tafsirPages = first.tafsirPages;
+      slides[i]!.tafsirGroup = p.from;
+      if (p.to > p.from) {
+        slides[i]!.tafsirPageOffset = slides[i]!.startFrame - first.startFrame;
+        slides[i]!.tafsirPagesFrames = spanFrames;
+      }
+    }
   }
 
   return {

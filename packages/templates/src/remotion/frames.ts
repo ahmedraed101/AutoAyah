@@ -34,18 +34,21 @@ export function wordIndexAt(slide: Slide, localFrame: number, fps: number): numb
   return before.length ? before[before.length - 1]!.index - 1 : -1;
 }
 
-/** Tafsir pages share the slide time in proportion to their length, with a short cross-fade. */
+/** Tafsir pages share their passage's time in proportion to their length, with a short cross-fade. A passage that
+ * explains several ayat carries its pages across all of them, so the position runs on the passage, not the slide. */
 function tafsirPageAt(slide: Slide, localFrame: number): { index: number; opacity: number } {
   const pages = slide.tafsirPages;
   if (pages.length <= 1) return { index: 0, opacity: 1 };
   const total = pages.reduce((s, p) => s + p.length, 0);
+  const at = localFrame + (slide.tafsirPageOffset ?? 0);
+  const span = slide.tafsirPagesFrames ?? slide.durationInFrames;
   let start = 0;
   for (let i = 0; i < pages.length; i++) {
-    const len = Math.round((pages[i]!.length / total) * slide.durationInFrames);
-    const end = i === pages.length - 1 ? slide.durationInFrames : start + len;
-    if (localFrame < end) {
-      const fadeIn = i === 0 ? 1 : Math.min(1, (localFrame - start) / PAGE_FADE_FRAMES);
-      const fadeOut = i === pages.length - 1 ? 1 : Math.min(1, (end - localFrame) / PAGE_FADE_FRAMES);
+    const len = Math.round((pages[i]!.length / total) * span);
+    const end = i === pages.length - 1 ? span : start + len;
+    if (at < end) {
+      const fadeIn = i === 0 ? 1 : Math.min(1, (at - start) / PAGE_FADE_FRAMES);
+      const fadeOut = i === pages.length - 1 ? 1 : Math.min(1, (end - at) / PAGE_FADE_FRAMES);
       return { index: i, opacity: Math.max(0, Math.min(fadeIn, fadeOut)) };
     }
     start = end;
@@ -90,7 +93,9 @@ export function layoutSpans(props: Pick<CompositionProps, "timeline" | "config" 
   const spread = isMushafSpread(props.config);
   const pages = props.mushafPages ?? [];
   const groupOf = (s: Slide) => (s.ayah.page == null ? undefined : spread ? Math.ceil(s.ayah.page / 2) : s.ayah.page);
-  const spans = pageSpans(props.timeline.slides, mushaf ? groupOf : null);
+  // Outside the Mushaf, ayat of one tafsir passage stay mounted as a single span so the card can run across them.
+  const passageOf = (s: Slide) => s.tafsirGroup ?? -(s.startFrame + 1);
+  const spans = pageSpans(props.timeline.slides, mushaf ? groupOf : passageOf);
   return spans.map((span, i) => {
     const layout: LayoutSpan = {
       span,
@@ -114,11 +119,16 @@ export type SlideState = {
   highlightedWordIndex: number;
   tafsirPageIndex: number;
   tafsirOpacity: number;
+  /** Opacity of the ayah column while one tafsir passage hands over between its ayat. */
+  ayahSwap: number;
   /** Opacity of the whole span: fades in after the previous span and out before the next. */
   enter: number;
   /** Where the span is in its transition: -1 → 0 while it comes in, 0 → 1 while it goes out, 0 in between. */
   shift: number;
 };
+
+/** Two slides share a tafsir passage when they carry the same group; the card then holds across them. */
+const samePassage = (a: Slide | undefined, b: Slide | undefined) => a?.tafsirGroup != null && a.tafsirGroup === b?.tafsirGroup;
 
 export function slideStateAt(layout: LayoutSpan, frame: number, fps: number): SlideState {
   const { span, mode } = layout;
@@ -130,9 +140,15 @@ export function slideStateAt(layout: LayoutSpan, frame: number, fps: number): Sl
   const lastInSpan = pos === span.slides.length - 1;
   const highlightedWordIndex = needsWordTimings(mode) ? wordIndexAt(slide, local, fps) : -1;
   const tafsir = tafsirPageAt(slide, local);
-  // Within a Mushaf page the scan stays put; only the tafsir card hands over from one ayah to the next.
   const animate = layout.transition !== "none";
-  const tafsirSwap = grouped && animate ? fadeInOut(local, slide.durationInFrames, pos > 0, !lastInSpan) : 1;
+  // The card hands over when one passage ends and the next begins — not at every ayah of a multi-ayah passage.
+  const prev = pos > 0 ? span.slides[pos - 1]!.slide : undefined;
+  const next = lastInSpan ? undefined : span.slides[pos + 1]!.slide;
+  const tafsirSwap = grouped && animate
+    ? fadeInOut(local, slide.durationInFrames, pos > 0 && !samePassage(prev, slide), !lastInSpan && !samePassage(slide, next))
+    : 1;
+  // Outside the Mushaf the ayah column is what hands over between the ayat of one passage; the card stays put.
+  const ayahSwap = grouped && animate && !isMushafMode(mode) ? fadeInOut(local, slide.durationInFrames, pos > 0, !lastInSpan) : 1;
   const { inT, outT } = edges(frame - span.from, span.duration, animate && !layout.first, animate && !layout.last);
   return {
     slide,
@@ -141,6 +157,7 @@ export function slideStateAt(layout: LayoutSpan, frame: number, fps: number): Sl
     highlightedWordIndex,
     tafsirPageIndex: tafsir.index,
     tafsirOpacity: tafsir.opacity * tafsirSwap,
+    ayahSwap,
     enter: Math.min(inT, outT),
     shift: inT < 1 ? inT - 1 : 1 - outT,
   };
@@ -211,7 +228,7 @@ export function frameKeys(props: CompositionProps): string[] | null {
         props.config.style.mushafView === "follow"
           ? `|${(s.local / Math.max(1, s.slide.durationInFrames)).toFixed(3)}`
           : "";
-      keys[f] = `${si}|${s.index}|${s.highlightedWordIndex}|${s.tafsirPageIndex}|${s.tafsirOpacity.toFixed(4)}|${s.enter.toFixed(4)}|${s.shift.toFixed(4)}${follow}`;
+      keys[f] = `${si}|${s.index}|${s.highlightedWordIndex}|${s.tafsirPageIndex}|${s.tafsirOpacity.toFixed(4)}|${s.ayahSwap.toFixed(4)}|${s.enter.toFixed(4)}|${s.shift.toFixed(4)}${follow}`;
     }
   });
   return keys;

@@ -33,6 +33,7 @@ import { fetchMp3Span } from "./remote-mp3.js";
 import { fetchMp3qSoar, fetchMp3qTiming, listMp3qReads, mp3qAudioUrl, mp3qSpans, type Mp3qRead } from "./mp3quran.js";
 import {
   contentClient,
+  expandGroupedTafsir,
   fetchChapterAudio,
   fetchTafsirChapter,
   fetchTranslationChapter,
@@ -475,9 +476,13 @@ export function createResolver(opts: ResolveOptions): Resolver {
     return out;
   }
 
-  /** Quran.com tafsir / translation text for a whole surah, cached per resource. */
-  const qcTafsirText = (id: number, surah: number) =>
-    cachedJson(cache, `qc:tafsir:v1:${id}:${surah}`, "tafsir", "quran.com", () => fetchTafsirChapter(content, id, surah));
+  /** Quran.com tafsir text for a whole surah, cached per resource. Passages that explain several ayat together are
+   * listed once, under the first of them; expanding on read also heals surahs cached before that was handled. */
+  const qcTafsirText = async (id: number, surah: number) => {
+    const texts = await cachedJson(cache, `qc:tafsir:v1:${id}:${surah}`, "tafsir", "quran.com", () => fetchTafsirChapter(content, id, surah));
+    const total = (await getSurahs()).find((s) => s.number === surah)?.numberOfAyahs;
+    return expandGroupedTafsir(texts, total);
+  };
   const qcTranslationText = (id: number, surah: number) =>
     cachedJson(cache, `qc:translation:v1:${id}:${surah}`, "translation", "quran.com", () => fetchTranslationChapter(content, id, surah));
 
@@ -762,7 +767,11 @@ export function createResolver(opts: ResolveOptions): Resolver {
         for (const [n, entry] of tafsir) {
           if (!inRange(n) || !MUQATTAAT.has(`${seg.surah}:${n}`) || !hasBackReference(entry.text)) continue;
           const explanation = await (baqarahOpening ??= baqarahTafsir());
-          if (explanation) tafsir.set(n, { ...entry, text: expandMuqattaat(entry.text, explanation) });
+          // The passage behind a back-reference may cover more ayat; every ayah sharing its text gets the wording.
+          if (explanation) {
+            const text = expandMuqattaat(entry.text, explanation);
+            for (const [m, other] of tafsir) if (inRange(m) && other.text === entry.text) tafsir.set(m, { ...other, text });
+          }
         }
         const translation = qcTranslation != null ? fromRecord(qcTranslationMap) : byNumber(config.translation);
         const timings = wantTimings && !config.draft
