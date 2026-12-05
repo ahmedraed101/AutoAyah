@@ -25,7 +25,7 @@ function facts(raw: VideoConfig, catalog: Catalog, t: TFunction, lang: string): 
       ? [
           {
             key: "basmala",
-            text: `${t("basmala")}: ${t(c.basmala === "recited" ? "basmalaRecited" : "basmalaWritten")}`,
+            text: `${t("basmala")}: ${t(c.basmala === "recited" ? "basmalaRecited" : c.basmala === "soundOnly" ? "basmalaSoundOnly" : "basmalaWritten")}`,
             title: t("basmala"),
           },
         ]

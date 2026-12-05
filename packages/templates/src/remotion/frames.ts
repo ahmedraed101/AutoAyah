@@ -179,36 +179,43 @@ const CONTIGUOUS_MS = 5;
 
 /**
  * Playback clips for the recitation. Back-to-back ayat cut from one surah recording play as a single clip,
- * so the room tone never breaks between them; a held slide ends its clip where its audio ends.
+ * so the room tone never breaks between them; a held slide ends its clip where its audio ends. A sound-only
+ * Basmalah plays at frame 0, and the first ayah's clip waits for it to finish.
  */
-export function audioClips(timeline: Pick<Timeline, "slides" | "fps">): AudioClip[] {
+export function audioClips(timeline: Pick<Timeline, "slides" | "fps" | "basmalaLead">): AudioClip[] {
   const { fps } = timeline;
+  const lead = timeline.basmalaLead;
+  const leadFrames = lead?.seconds ? Math.max(1, Math.round(lead.seconds * fps)) : 0;
   const clips: AudioClip[] = [];
+  if (lead?.audioUrl) {
+    clips.push({ src: lead.audioUrl, fromFrame: 0, durationInFrames: leadFrames, trimBeforeMs: 0, audioSeconds: lead.seconds });
+  }
   let open: { clip: AudioClip; endMs: number } | null = null;
-  for (const s of timeline.slides) {
+  timeline.slides.forEach((s, i) => {
     const { run, audioUrl, audioSeconds } = s.ayah;
+    const at = s.startFrame + (i === 0 ? leadFrames : 0);
     if (!audioUrl) {
       open = null;
-      continue;
+      return;
     }
     if (!run) {
-      clips.push({ src: audioUrl, fromFrame: s.startFrame, durationInFrames: s.durationInFrames, trimBeforeMs: 0, audioSeconds });
+      clips.push({ src: audioUrl, fromFrame: at, durationInFrames: s.durationInFrames, trimBeforeMs: 0, audioSeconds });
       open = null;
-      continue;
+      return;
     }
     const held = s.durationInSeconds > audioSeconds + HOLD_TOLERANCE_SECONDS;
-    const end = held ? Math.min(s.startFrame + s.durationInFrames, s.startFrame + Math.max(1, Math.round(audioSeconds * fps))) : s.startFrame + s.durationInFrames;
+    const end = held ? Math.min(at + s.durationInFrames, at + Math.max(1, Math.round(audioSeconds * fps))) : at + s.durationInFrames;
     if (open && open.clip.src === run.url && Math.abs(open.endMs - run.offsetMs) < CONTIGUOUS_MS) {
       open.clip.durationInFrames = end - open.clip.fromFrame;
       open.clip.audioSeconds += audioSeconds;
     } else {
-      const clip = { src: run.url, fromFrame: s.startFrame, durationInFrames: end - s.startFrame, trimBeforeMs: run.offsetMs, audioSeconds };
+      const clip = { src: run.url, fromFrame: at, durationInFrames: end - at, trimBeforeMs: run.offsetMs, audioSeconds };
       clips.push(clip);
       open = { clip, endMs: run.offsetMs };
     }
     open.endMs = run.offsetMs + audioSeconds * 1000;
     if (held) open = null;
-  }
+  });
   return clips;
 }
 

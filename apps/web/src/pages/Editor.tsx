@@ -567,6 +567,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     <option value="none">{t("none")}</option>
                     <option value="written">{t("basmalaWritten")}</option>
                     <option value="recited">{t("basmalaRecited")}</option>
+                    <option value="soundOnly">{t("basmalaSoundOnly")}</option>
                   </Select>
                 </Field>
                 {config.translation && view === "mushafPage" ? (

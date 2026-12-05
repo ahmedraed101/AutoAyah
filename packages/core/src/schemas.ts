@@ -131,8 +131,8 @@ export const VideoConfigSchema = z
     reciter: z.string().regex(/^[\w.-]+$/, "Invalid reciter id"),
     tafsir: z.string().nullable().default(null),
     translation: z.string().nullable().default(null),
-    /** Open the video with the Basmalah: a written card, or the reciter's own recited one. */
-    basmala: z.enum(["none", "written", "recited"]).default("none"),
+    /** Open the video with the Basmalah: a written card, the reciter's recited card, or its sound over a plain opening. */
+    basmala: z.enum(["none", "written", "recited", "soundOnly"]).default("none"),
     mode: VideoModeSchema.default("ayah"),
     timing: TimingConfigSchema.default({}),
     style: StyleConfigSchema.default({}),
@@ -290,6 +290,8 @@ export const ResolvedClipSchema = z.object({
   /** Arabic names of every surah in the clip, by number. */
   surahNames: z.record(z.string(), z.string()).optional(),
   ayat: z.array(ResolvedAyahSchema),
+  /** Sound-only Basmalah: the reciter's own plays before the first ayah's recitation, which is on screen already. */
+  basmalaLead: z.object({ audioUrl: z.string(), seconds: z.number().min(0) }).optional(),
   mushafPages: z.array(MushafPageSchema).optional(),
   /** Text-only clip: no audio or word timings, ayah lengths are estimates. */
   draft: z.boolean().optional(),

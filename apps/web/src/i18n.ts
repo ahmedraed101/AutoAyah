@@ -54,6 +54,7 @@ const en = {
   basmala: "Basmalah",
   basmalaWritten: "Written opening",
   basmalaRecited: "Recited opening",
+  basmalaSoundOnly: "Sound only",
   youtube: "YouTube",
   youtubeIntro:
     "Publish finished videos straight to your channel. Create an OAuth client in Google Cloud with the YouTube Data API v3 enabled, save its ID and secret here, then connect.",
@@ -431,6 +432,7 @@ const ar: Dict = {
   basmala: "البسملة",
   basmalaWritten: "افتتاحية مكتوبة",
   basmalaRecited: "افتتاحية مقروءة",
+  basmalaSoundOnly: "الصوت فقط",
   youtube: "يوتيوب",
   youtubeIntro:
     "انشر الفيديوهات الجاهزة مباشرة إلى قناتك. أنشئ عميل OAuth في Google Cloud مع تفعيل YouTube Data API v3، احفظ المعرّف والسر هنا، ثم اربط حسابك.",

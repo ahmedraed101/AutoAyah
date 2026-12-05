@@ -197,4 +197,16 @@ describe("buildTimeline basmala opening", () => {
     );
     expect(mushaf.warnings).toEqual([]);
   });
+
+  it("plays a sound-only lead inside the first slide, not as a slide of its own", () => {
+    const config = VideoConfigSchema.parse({ surah: 37, from: 1, to: 2, reciter: "Alafasy_128kbps", mode: "ayah" });
+    const tl = buildTimeline(config, {
+      ...clipOf([ayahOf(1), ayahOf(2)]),
+      basmalaLead: { audioUrl: "/media/audio/x/001001.mp3", seconds: 6 },
+    });
+    expect(tl.slides[0]!.ayah.basmalaIntro).toBeUndefined();
+    expect(tl.slides[0]!.durationInSeconds).toBeCloseTo(6 + 5 + DEFAULT_AYAH_GAP_SECONDS, 1);
+    expect(tl.slides[1]!.durationInSeconds).toBeCloseTo(5 + DEFAULT_AYAH_GAP_SECONDS, 1);
+    expect(tl.basmalaLead?.seconds).toBe(6);
+  });
 });

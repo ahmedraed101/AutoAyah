@@ -490,22 +490,38 @@ export function createResolver(opts: ResolveOptions): Resolver {
    * Basmalah itself, whatever kind of recording he has (a file, a verse file, or a cut of a whole-surah recording). */
   async function basmalaIntroAyah(config: ClipRequest): Promise<ResolvedAyah | undefined> {
     if (config.basmala !== "written" && config.basmala !== "recited") return undefined;
-    // Al-Fatiha opens with the Basmalah as its first ayah; a clip starting there already has it.
-    if (config.surah === 1 && config.from === 1) return undefined;
+    // Al-Fatiha opens with the Basmalah as its first ayah, so a clip starting there already has it; At-Tawba famously
+    // opens without one, and the text layer (splitBasmala) already treats it that way.
+    if (config.from === 1 && (config.surah === 1 || config.surah === 9)) return undefined;
     const raw = (await getEditions(1, [QURAN_EDITION])).get(QURAN_EDITION)?.ayahs.find((a) => a.n === 1)?.text;
     const text = raw?.replace(/^\uFEFF/, "");
     if (!text) return undefined;
     const words = splitWords(text);
     const intro: ResolvedAyah = { number: 0, basmalaIntro: true, text, words, audioUrl: "", audioSeconds: 4 };
-    if (config.basmala === "recited") {
-      try {
-        intro.audioSeconds = config.draft ? draftSeconds(words.length) : (await getAudio(config.reciter, 1, 1)).seconds;
-        if (!config.draft) intro.audioUrl = localAudioPath(config.reciter, 1, 1);
-      } catch {
-        /* the reciter's Basmalah is unavailable: keep the silent written opening rather than fail the clip */
-      }
+    if (config.basmala === "written") return intro;
+    try {
+      intro.audioSeconds = config.draft ? draftSeconds(words.length) : (await getAudio(config.reciter, 1, 1)).seconds;
+      if (!config.draft) intro.audioUrl = localAudioPath(config.reciter, 1, 1);
+    } catch {
+      /* the reciter's Basmalah is unavailable: keep the silent written opening rather than fail the clip */
     }
     return intro;
+  }
+
+  /** The sound-only Basmalah: no slide of its own — it plays at the start while the first ayah is already on screen. */
+  async function basmalaLeadOf(config: ClipRequest): Promise<{ audioUrl: string; seconds: number } | undefined> {
+    // Same openings as the intro: Al-Fatiha 1:1 already is the Basmalah, and At-Tawba opens without one.
+    if (config.from === 1 && (config.surah === 1 || config.surah === 9)) return undefined;
+    const raw = (await getEditions(1, [QURAN_EDITION])).get(QURAN_EDITION)?.ayahs.find((a) => a.n === 1)?.text;
+    const words = splitWords(raw?.replace(/^\uFEFF/, "") ?? "");
+    if (!words.length) return undefined;
+    if (config.draft) return { audioUrl: "", seconds: draftSeconds(words.length) };
+    try {
+      return { audioUrl: localAudioPath(config.reciter, 1, 1), seconds: (await getAudio(config.reciter, 1, 1)).seconds };
+    } catch {
+      /* a sound-only opening without sound would be nothing at all */
+      return undefined;
+    }
   }
 
   async function getMushafImage(
@@ -828,12 +844,19 @@ export function createResolver(opts: ResolveOptions): Resolver {
         parts.push({ editions, ayat });
       }
       const ayat = parts.flatMap((p) => p.ayat);
-      const opening = await basmalaIntroAyah(config);
-      if (opening) {
-        // The opening replaces the small line above ayah 1; the clip-level one follows from ayat[0].
+      const lead = config.basmala === "soundOnly" ? await basmalaLeadOf(config) : undefined;
+      const opening = config.basmala === "soundOnly" ? undefined : await basmalaIntroAyah(config);
+      if (opening || lead) {
+        // The Basmalah replaces the small line above ayah 1; the clip-level one follows from ayat[0].
         const first = ayat[0];
         if (first?.basmala) first.basmala = undefined;
-        ayat.unshift(opening);
+        if (opening) {
+          ayat.unshift(opening);
+        } else if (lead && first?.wordTimings?.length) {
+          // Sound-only: the first ayah is on screen from the start; its words light up once its recitation begins.
+          const ms = lead.seconds * 1000;
+          first.wordTimings = first.wordTimings.map((t) => ({ ...t, startMs: t.startMs + ms, endMs: t.endMs + ms }));
+        }
       }
       if (wantTimings && !config.draft && !ayat.some((a) => a.wordTimings?.length)) {
         throw new Error("This reciter has no word timings, so word highlighting is unavailable. Pick a reciter with word timings or a view without highlighting.");
@@ -876,6 +899,7 @@ export function createResolver(opts: ResolveOptions): Resolver {
         tafsirName: titleOf(config.tafsir, tafsirCatalog),
         translationName: titleOf(config.translation, translationCatalog),
         basmala,
+        ...(lead ? { basmalaLead: lead } : {}),
         surahNames: Object.fromEntries(segments.map((s) => [String(s.surah), surahs.find((x) => x.number === s.surah)?.name ?? ""])),
         ayat,
         mushafPages,
