@@ -169,6 +169,21 @@ export function openApiSpec(publicUrl: string) {
           responses: { "200": { description: "Upload with the watch link" } },
         },
       },
+      "/api/storage": {
+        get: { summary: "Counts and disk sizes of finished renders, saved projects, series and the content cache", responses: { "200": { description: "{ renders, renderBytes, projects, series, cacheEntries, cacheBytes }" } } },
+      },
+      "/api/jobs/clear": {
+        post: { summary: "Delete every finished render job and its output files (queued/rendering/failed stay)", responses: { "200": { description: "{ removed }" } } },
+      },
+      "/api/projects/clear": {
+        post: { summary: "Delete every saved project", responses: { "200": { description: "{ removed }" } } },
+      },
+      "/api/series/clear": {
+        post: { summary: "Delete every series definition; the videos stay", responses: { "200": { description: "{ removed }" } } },
+      },
+      "/api/library/clear": {
+        post: { summary: "Empty the content cache; QUL imports stay", responses: { "200": { description: "{ removed, importsKept }" } } },
+      },
       "/mcp": { post: { summary: "Model Context Protocol endpoint (JSON-RPC 2.0, streamable HTTP, stateless)", responses: { "200": { description: "JSON-RPC response" } } } },
     },
     components: { schemas: { VideoConfig: videoConfigJsonSchema, Job: jobJsonSchema } },

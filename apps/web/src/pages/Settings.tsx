@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "../api";
+import { api, type StorageInfo } from "../api";
 import { browserStore } from "../browserStore";
 import { useEditor } from "../store";
 
@@ -27,6 +27,71 @@ function KeyLink({ href, text }: { href: string; text: string }) {
   );
 }
 
+const fmtBytes = (n: number) =>
+  n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+
+/** One bulk-cleanup row: what is stored on the left, a two-step delete on the right. */
+function StorageRow({
+  label,
+  count,
+  value,
+  action,
+  hint,
+  onConfirm,
+  onDone,
+}: {
+  label: string;
+  count: number;
+  value: string;
+  action?: string;
+  hint?: ReactNode;
+  onConfirm: () => Promise<{ removed: number }>;
+  onDone: (removed: number) => void;
+}) {
+  const { t } = useTranslation();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const run = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const { removed } = await onConfirm();
+      setConfirming(false);
+      onDone(removed);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="key-row">
+      <label className="field">
+        <span className="field-label">
+          {label} <span className="pill">{value}</span>
+        </span>
+        {hint ? <span className="field-hint">{hint}</span> : null}
+      </label>
+      {confirming ? (
+        <div className="btn-row">
+          <button type="button" className="btn btn-quiet danger" disabled={busy} onClick={() => void run()}>
+            {t("confirmDeleteCount", { n: count })}
+          </button>
+          <button type="button" className="btn btn-quiet" onClick={() => setConfirming(false)}>
+            {t("cancel")}
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn btn-quiet danger" disabled={count === 0} onClick={() => setConfirming(true)}>
+          {action ?? t("deleteAll")}
+        </button>
+      )}
+      {error ? <p className="notice error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function Settings() {
   const { t } = useTranslation();
   const { appConfig, setAppConfig } = useEditor();
@@ -36,6 +101,8 @@ export function Settings() {
   const [status, setStatus] = useState<string>();
   const [qfMsg, setQfMsg] = useState<string>();
   const [ytMsg, setYtMsg] = useState<string>();
+  const [storage, setStorage] = useState<StorageInfo>();
+  const [storageMsg, setStorageMsg] = useState<string>();
 
   const loadStatus = async () => {
     if (browser) {
@@ -62,6 +129,17 @@ export function Settings() {
     if (outcome) window.history.replaceState({}, "", "/settings");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Counts for the bulk-cleanup section, re-read after each action.
+  useEffect(() => {
+    if (appConfig) void api.storage().then(setStorage, (e: Error) => setStorageMsg(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appConfig?.storageMode, appConfig?.showDownloads]);
+
+  const afterClear = async (removed: number) => {
+    setStorageMsg(t("cleared", { n: removed }));
+    setStorage(await api.storage().catch(() => storage));
+  };
 
   const save = async () => {
     if (browser) await browserStore.setKeys(keys);
@@ -199,6 +277,54 @@ export function Settings() {
             {ytMsg ? <p className="notice error">{ytMsg}</p> : null}
           </>
         )}
+      </section>
+
+      <section className="section">
+        <h2>{t("storage")}</h2>
+        <p className="page-intro">{t("storageIntro")}</p>
+        {storage ? (
+          <div className="fields">
+            {!browser ? (
+              <StorageRow
+                label={t("finishedRenders")}
+                count={storage.renders}
+                value={`${storage.renders} · ${fmtBytes(storage.renderBytes)}`}
+                onConfirm={api.clearRenders}
+                onDone={(n) => void afterClear(n)}
+              />
+            ) : null}
+            {!browser ? (
+              <StorageRow
+                label={t("savedProjects")}
+                count={storage.projects}
+                value={String(storage.projects)}
+                onConfirm={api.clearProjects}
+                onDone={(n) => void afterClear(n)}
+              />
+            ) : null}
+            {!browser ? (
+              <StorageRow
+                label={t("series")}
+                count={storage.series}
+                value={String(storage.series)}
+                onConfirm={api.clearSeries}
+                onDone={(n) => void afterClear(n)}
+              />
+            ) : null}
+            {appConfig?.showDownloads ? (
+              <StorageRow
+                label={t("downloadedContent")}
+                count={storage.cacheEntries}
+                value={fmtBytes(storage.cacheBytes)}
+                action={t("clear")}
+                hint={t("storageImportsHint")}
+                onConfirm={api.clearLibrary}
+                onDone={(n) => void afterClear(n)}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {storageMsg ? <p className="notice">{storageMsg}</p> : null}
       </section>
 
       <div className="save-bar">

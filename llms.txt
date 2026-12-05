@@ -29,6 +29,11 @@ Default: http://localhost:3737
 - POST /api/youtube/upload — { jobId, title, description?, tags?, privacyStatus? } uploads a finished MP4 render to the
   connected channel and records the youtube upload tick with the watch link. Unlisted by default; ~6 uploads/day fit
   Google's default quota. Needs self-hosted (DB) storage, and PUBLIC_URL set to the address you actually browse.
+- GET /api/storage — counts and disk sizes of finished renders, saved projects, series and the content cache
+- POST /api/jobs/clear — delete every finished render job and its files (queued/rendering/failed stay)
+- POST /api/projects/clear — delete every saved project
+- POST /api/series/clear — delete every series definition (the videos stay)
+- POST /api/library/clear — empty the content cache; QUL imports stay
 - POST /api/media/search — { query, kind: "image"|"video", page? } → people-free stock results + hasMore
 - GET /api/media/library?kind=image|video — backgrounds found so far (no provider calls)
 - POST /api/media/more — { kind } → new backgrounds via rotating scenery keywords; { added, limited, exhausted }

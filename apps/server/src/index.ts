@@ -250,6 +250,27 @@ app.get(
     });
   }),
 );
+app.get(
+  "/api/storage",
+  handle(async (_req, res) => {
+    // What a bulk cleanup would touch, so Settings can show it before asking.
+    const done = db.jobsByStatus("done");
+    let renderBytes = 0;
+    for (const row of done) {
+      for (const p of row.output_paths_json ? (JSON.parse(row.output_paths_json) as string[]) : []) {
+        if (existsSync(p)) renderBytes += statSync(p).size;
+      }
+    }
+    res.json({
+      renders: done.length,
+      renderBytes,
+      projects: store.listProjects().length,
+      series: seriesService.list().length,
+      cacheEntries: (await cache.list()).length,
+      cacheBytes: await cache.totalBytes(),
+    });
+  }),
+);
 
 app.get("/api/surahs", handle(async (_req, res) => res.json(await resolver().getSurahs())));
 app.get("/api/reciters", handle(async (_req, res) => res.json(await resolver().getReciters())));
@@ -314,6 +335,16 @@ app.get("/api/jobs/:id/events", (req, res) => {
   onUpdate(current);
 });
 
+// Bulk cleanup for Settings: finished renders go with their files; queued, running and failed jobs stay.
+app.post(
+  "/api/jobs/clear",
+  handle(async (_req, res) => {
+    let removed = 0;
+    for (const row of db.jobsByStatus("done")) if (queue.remove(row.id)) removed++;
+    res.json({ removed });
+  }),
+);
+
 // Projects (self-hosted DB)
 const requireDbStorage = (res: express.Response) => {
   if (env.storageMode === "db") return true;
@@ -337,6 +368,15 @@ app.delete("/api/projects/:id", (req, res) => {
   store.deleteProject(req.params.id);
   res.json({ ok: true });
 });
+app.post(
+  "/api/projects/clear",
+  handle(async (_req, res) => {
+    if (!requireDbStorage(res)) return;
+    const projects = store.listProjects();
+    for (const p of projects) store.deleteProject(p.id);
+    res.json({ removed: projects.length });
+  }),
+);
 
 // Automation series, the tracker, and upload ticks. Jobs stay in the render queue; deleting a series does not delete them.
 app.get("/api/series", (_req, res) => {
@@ -369,6 +409,15 @@ app.delete("/api/series/:id", (req, res) => {
   if (!seriesService.remove(req.params.id)) return notFound(res);
   res.json({ ok: true });
 });
+app.post(
+  "/api/series/clear",
+  handle(async (_req, res) => {
+    if (!requireDbStorage(res)) return;
+    let removed = 0;
+    for (const s of seriesService.list()) if (seriesService.remove(s.id)) removed++;
+    res.json({ removed });
+  }),
+);
 app.get(
   "/api/series/:id/units",
   handle(async (req, res) => {
@@ -533,6 +582,17 @@ app.post(
     for (const e of doomed) await cache.remove(e.key);
     if (target.type === "backgrounds" && target.id === "previews") mediaLibrary.forget();
     res.json({ removed: doomed.length });
+  }),
+);
+app.post(
+  "/api/library/clear",
+  handle(async (_req, res) => {
+    if (!env.showDownloads) return notFound(res);
+    // Everything cached re-downloads on demand; QUL imports are the user's own files and stay.
+    const doomed = (await cache.list()).filter((e) => !e.key.startsWith("qul:"));
+    for (const e of doomed) await cache.remove(e.key);
+    mediaLibrary.forget();
+    res.json({ removed: doomed.length, importsKept: (await cache.list()).length });
   }),
 );
 app.post(

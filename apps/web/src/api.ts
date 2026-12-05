@@ -42,6 +42,15 @@ export type LibraryGroup = {
   pages: number[];
 };
 export type DownloadRequest = { type: "recitation" | "mushaf" | "tafsir" | "translation"; id?: string; surahFrom: number; surahTo: number };
+
+export type StorageInfo = {
+  renders: number;
+  renderBytes: number;
+  projects: number;
+  series: number;
+  cacheEntries: number;
+  cacheBytes: number;
+};
 export type DownloadTask = DownloadRequest & {
   taskId: string;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
@@ -128,4 +137,9 @@ export const api = {
   youtubeDisconnect: () => json<{ ok: boolean }>("/api/youtube/token", { method: "DELETE" }),
   youtubeUpload: (body: { jobId: string; title: string; description?: string; tags?: string[]; privacyStatus: "private" | "unlisted" | "public" }) =>
     json<Upload & { videoId: string }>("/api/youtube/upload", { method: "POST", body: JSON.stringify(body) }),
+  storage: () => json<StorageInfo>("/api/storage"),
+  clearRenders: () => json<{ removed: number }>("/api/jobs/clear", { method: "POST", body: JSON.stringify({}) }),
+  clearProjects: () => json<{ removed: number }>("/api/projects/clear", { method: "POST", body: JSON.stringify({}) }),
+  clearSeries: () => json<{ removed: number }>("/api/series/clear", { method: "POST", body: JSON.stringify({}) }),
+  clearLibrary: () => json<{ removed: number; importsKept: number }>("/api/library/clear", { method: "POST", body: JSON.stringify({}) }),
 };
