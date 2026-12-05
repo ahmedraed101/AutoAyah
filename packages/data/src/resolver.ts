@@ -48,7 +48,7 @@ import {
 } from "./quran-com.js";
 import type { LibraryNames } from "./library.js";
 import { expandMuqattaat, hasBackReference, MUQATTAAT } from "./muqattaat.js";
-import type { CacheKind, CacheStore, ResolveOptions, Resolver } from "./types.js";
+import type { CacheKind, CacheStore, ClipRequest, ResolveOptions, Resolver } from "./types.js";
 
 const QURAN_EDITION = "quran-uthmani";
 const AUDIO_CONCURRENCY = 6;
@@ -486,6 +486,28 @@ export function createResolver(opts: ResolveOptions): Resolver {
   const qcTranslationText = (id: number, surah: number) =>
     cachedJson(cache, `qc:translation:v1:${id}:${surah}`, "translation", "quran.com", () => fetchTranslationChapter(content, id, surah));
 
+  /** The opening Basmalah, when one is asked for. Recited, it is the reciter's own: his Al-Fatiha 1:1, which is the
+   * Basmalah itself, whatever kind of recording he has (a file, a verse file, or a cut of a whole-surah recording). */
+  async function basmalaIntroAyah(config: ClipRequest): Promise<ResolvedAyah | undefined> {
+    if (config.basmala !== "written" && config.basmala !== "recited") return undefined;
+    // Al-Fatiha opens with the Basmalah as its first ayah; a clip starting there already has it.
+    if (config.surah === 1 && config.from === 1) return undefined;
+    const raw = (await getEditions(1, [QURAN_EDITION])).get(QURAN_EDITION)?.ayahs.find((a) => a.n === 1)?.text;
+    const text = raw?.replace(/^\uFEFF/, "");
+    if (!text) return undefined;
+    const words = splitWords(text);
+    const intro: ResolvedAyah = { number: 0, basmalaIntro: true, text, words, audioUrl: "", audioSeconds: 4 };
+    if (config.basmala === "recited") {
+      try {
+        intro.audioSeconds = config.draft ? draftSeconds(words.length) : (await getAudio(config.reciter, 1, 1)).seconds;
+        if (!config.draft) intro.audioUrl = localAudioPath(config.reciter, 1, 1);
+      } catch {
+        /* the reciter's Basmalah is unavailable: keep the silent written opening rather than fail the clip */
+      }
+    }
+    return intro;
+  }
+
   async function getMushafImage(
     page: number,
     hd = false,
@@ -806,6 +828,13 @@ export function createResolver(opts: ResolveOptions): Resolver {
         parts.push({ editions, ayat });
       }
       const ayat = parts.flatMap((p) => p.ayat);
+      const opening = await basmalaIntroAyah(config);
+      if (opening) {
+        // The opening replaces the small line above ayah 1; the clip-level one follows from ayat[0].
+        const first = ayat[0];
+        if (first?.basmala) first.basmala = undefined;
+        ayat.unshift(opening);
+      }
       if (wantTimings && !config.draft && !ayat.some((a) => a.wordTimings?.length)) {
         throw new Error("This reciter has no word timings, so word highlighting is unavailable. Pick a reciter with word timings or a view without highlighting.");
       }
@@ -852,7 +881,10 @@ export function createResolver(opts: ResolveOptions): Resolver {
         mushafPages,
         draft: config.draft || undefined,
         // Cuts of one surah recording whose timestamps meet already hold the reciter's natural pause.
-        audioGapSeconds: !config.draft && (parseReciter(config.reciter).kind === "chapter" || ayat.every((a) => a.run)) ? 0 : undefined,
+        audioGapSeconds:
+          !config.draft && (parseReciter(config.reciter).kind === "chapter" || ayat.filter((a) => !a.basmalaIntro).every((a) => a.run))
+            ? 0
+            : undefined,
       };
     },
   };

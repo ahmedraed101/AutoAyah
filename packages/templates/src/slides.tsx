@@ -628,6 +628,41 @@ export function AyahTafsirSlide(props: SlideProps) {
   );
 }
 
+/** The opening Basmalah: one short slide — no ayah number, no cards, the reciter's voice when there is one. */
+export function BasmalaSlide(props: SlideProps) {
+  const { style, width, height, overMedia, slide } = props;
+  const p = palette(style);
+  const l = layoutFor(width, height, overMedia);
+  const paper = paperOf(style);
+  const frameKind: FrameKind = style.mushafFrame ?? "classic";
+  const frame = Math.max(6, width * 0.03);
+  const available = budget(l, height, style.showWatermark) + l.bannerHeight + l.gap;
+  const base = style.fontSize * l.u * 1.25;
+  const cardWidth = Math.min(l.columnWidth, l.innerWidth);
+  const size = fitFontSize(slide.ayah.text.length, cardWidth - frame * 4, available * 0.45, base, 2, QURAN_CHAR_EM);
+  const watermark = style.showWatermark ? <Watermark text={style.watermarkText} p={p} u={l.u} /> : null;
+  return (
+    <Frame p={p} l={l} style={style} overMedia={overMedia}>
+      <div
+        style={{
+          position: "relative",
+          alignSelf: "center",
+          width: cardWidth,
+          padding: `${frame * 3}px ${frame}px`,
+          boxSizing: "border-box",
+          ...frameStyle(frameKind, frame, p, paper.bg),
+        }}
+      >
+        {frameKind === "ornate" ? <OrnateCorners size={frame * 2.6} p={p} /> : null}
+        <div style={{ fontFamily: QURAN_FONT, fontSize: size, lineHeight: 2.1, color: paper.ink, textAlign: "center", direction: "rtl" }}>
+          {slide.ayah.text}
+        </div>
+      </div>
+      {watermark}
+    </Frame>
+  );
+}
+
 type PageLine = NonNullable<SlideProps["mushafPage"]>["lines"][number];
 type AyahLine = Extract<PageLine, { kind: "ayah" }>;
 

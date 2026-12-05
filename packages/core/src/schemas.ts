@@ -131,6 +131,8 @@ export const VideoConfigSchema = z
     reciter: z.string().regex(/^[\w.-]+$/, "Invalid reciter id"),
     tafsir: z.string().nullable().default(null),
     translation: z.string().nullable().default(null),
+    /** Open the video with the Basmalah: a written card, or the reciter's own recited one. */
+    basmala: z.enum(["none", "written", "recited"]).default("none"),
     mode: VideoModeSchema.default("ayah"),
     timing: TimingConfigSchema.default({}),
     style: StyleConfigSchema.default({}),
@@ -223,6 +225,8 @@ export const ResolvedAyahSchema = z.object({
   surah: z.number().int().optional(),
   /** Basmala shown before this ayah when it opens a surah. */
   basmala: z.string().optional(),
+  /** The opening-Basmalah slide itself: text is the Basmalah, number 0, no cards and no page. */
+  basmalaIntro: z.boolean().optional(),
   text: z.string(),
   /** AlQuran.cloud tajweed markup, e.g. "[h:1[ٱ]". */
   tajweed: z.string().optional(),

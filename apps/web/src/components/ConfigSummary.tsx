@@ -21,6 +21,15 @@ function facts(raw: VideoConfig, catalog: Catalog, t: TFunction, lang: string): 
     ...(c.translation
       ? [{ key: "translation", text: entryName(catalog.translations, c.translation, lang), title: t("translation") }]
       : []),
+    ...(c.basmala && c.basmala !== "none"
+      ? [
+          {
+            key: "basmala",
+            text: `${t("basmala")}: ${t(c.basmala === "recited" ? "basmalaRecited" : "basmalaWritten")}`,
+            title: t("basmala"),
+          },
+        ]
+      : []),
     {
       key: "timing",
       text: c.timing.mode === "reading" ? `${t("reading")} · ${t(c.timing.readingSpeed)}` : t("continuous"),

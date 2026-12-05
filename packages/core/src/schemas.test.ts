@@ -18,6 +18,7 @@ describe("VideoConfigSchema", () => {
     const c = VideoConfigSchema.parse(base);
     expect(c.style.theme).toBe("light");
     expect(c.style.tajweed).toBe(true);
+    expect(c.basmala).toBe("none");
   });
 
   it("accepts local media paths", () => {

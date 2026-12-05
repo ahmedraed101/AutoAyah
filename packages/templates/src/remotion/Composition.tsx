@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { facingPage, type Slide, type Transition } from "@autoayah/core";
 import type { CompositionProps } from "../types";
 import { BackgroundLayer } from "../Background";
-import { AyahTafsirSlide, MushafPageSlide, type SlideProps } from "../slides";
+import { AyahTafsirSlide, BasmalaSlide, MushafPageSlide, type SlideProps } from "../slides";
 import { ensureArabicFonts } from "../fonts";
 import { audioClips, layoutSpans, pageOf, slideStateAt, type LayoutSpan } from "./frames";
 
@@ -187,7 +187,13 @@ function SpanSlides({ layout, backgrounds, basmala, surahNames, fps, ...rest }: 
   };
   const mode = layout.mode;
   // Every ayah view shows the tafsir card when a tafsir is selected.
-  const body = mode === "mushafPage" || mode === "mushafWords" ? <MushafPageSlide {...props} /> : <AyahTafsirSlide {...props} />;
+  const body = state.slide.ayah.basmalaIntro ? (
+    <BasmalaSlide {...props} />
+  ) : mode === "mushafPage" || mode === "mushafWords" ? (
+    <MushafPageSlide {...props} />
+  ) : (
+    <AyahTafsirSlide {...props} />
+  );
   return <AbsoluteFill style={transitionStyle(layout.transition, state, rest.width, rest.height)}>{body}</AbsoluteFill>;
 }
 

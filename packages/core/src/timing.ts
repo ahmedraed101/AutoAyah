@@ -92,11 +92,11 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
   const warnings: string[] = [];
   const aspect = ASPECT_RATIOS[config.aspectRatio as AspectRatio] ?? ASPECT_RATIOS["9:16"];
 
-  if (isMushafMode(config.mode) && clip.ayat.some((a) => !a.page)) {
+  if (isMushafMode(config.mode) && clip.ayat.some((a) => !a.page && !a.basmalaIntro)) {
     warnings.push("Mushaf page data is missing for some ayat. Those slides use Ayah + Tafsir.");
   }
   if (!clip.draft && (config.mode === "wordHighlight" || config.mode === "mushafWords")) {
-    const missing = clip.ayat.filter((a) => !a.wordTimings?.length).length;
+    const missing = clip.ayat.filter((a) => !a.basmalaIntro && !a.wordTimings?.length).length;
     if (missing) {
       warnings.push(`${missing} ayah(s) lack word timings for this reciter. Those ayat show no word highlight.`);
     }

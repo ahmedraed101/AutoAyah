@@ -157,3 +157,44 @@ describe("buildTimeline tafsir passages", () => {
     expect(tl.slides[1]!.ayah.tafsir).toBe(passage);
   });
 });
+
+describe("buildTimeline basmala opening", () => {
+  const intro: ResolvedAyah = {
+    number: 0,
+    basmalaIntro: true,
+    text: "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ",
+    audioUrl: "",
+    audioSeconds: 4,
+  };
+  const ayahOf = (number: number, extra: Partial<ResolvedAyah> = {}): ResolvedAyah => ({
+    number,
+    text: `آية ${number}`,
+    audioUrl: "",
+    audioSeconds: 5,
+    ...extra,
+  });
+  const clipOf = (ayat: ResolvedAyah[]): ResolvedClip => ({ surah: 37, surahName: "الصافات", ayat });
+
+  it("plays the opening before the first ayah", () => {
+    const config = VideoConfigSchema.parse({ surah: 37, from: 1, to: 2, reciter: "Alafasy_128kbps", mode: "ayah" });
+    const tl = buildTimeline(config, clipOf([intro, ayahOf(1), ayahOf(2)]));
+    expect(tl.slides[0]!.ayah.basmalaIntro).toBe(true);
+    expect(tl.slides[0]!.durationInSeconds).toBeCloseTo(4 + DEFAULT_AYAH_GAP_SECONDS, 1);
+    expect(tl.slides[1]!.ayah.number).toBe(1);
+    expect(tl.slides[1]!.startFrame).toBe(tl.slides[0]!.durationInFrames);
+  });
+
+  it("never counts the opening as an ayah missing timings or a page", () => {
+    const base = { surah: 37, from: 1, to: 1, reciter: "qdc-7" };
+    const highlight = buildTimeline(
+      VideoConfigSchema.parse({ ...base, mode: "wordHighlight" }),
+      clipOf([intro, ayahOf(1, { wordTimings: [{ index: 1, text: "آية", startMs: 0, endMs: 900 }] })]),
+    );
+    expect(highlight.warnings).toEqual([]);
+    const mushaf = buildTimeline(
+      VideoConfigSchema.parse({ ...base, mode: "mushafPage" }),
+      clipOf([intro, ayahOf(1, { page: 446 })]),
+    );
+    expect(mushaf.warnings).toEqual([]);
+  });
+});

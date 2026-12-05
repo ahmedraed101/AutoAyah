@@ -562,6 +562,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     ))}
                   </Select>
                 </Field>
+                <Field label={t("basmala")}>
+                  <Select value={config.basmala} onChange={(e) => setConfig({ basmala: e.target.value as VideoConfig["basmala"] })}>
+                    <option value="none">{t("none")}</option>
+                    <option value="written">{t("basmalaWritten")}</option>
+                    <option value="recited">{t("basmalaRecited")}</option>
+                  </Select>
+                </Field>
                 {config.translation && view === "mushafPage" ? (
                   <Slider
                     label={t("translationFontSize")}

@@ -59,6 +59,7 @@ async function render(args: string[]) {
     aspectRatio: flags.aspect ?? "9:16",
     tafsir: flags.tafsir ?? null,
     translation: flags.translation ?? null,
+    basmala: flags.basmala ?? "none",
     export: flags.export ?? "mp4",
   });
   if (!parsed.success) {
@@ -92,7 +93,7 @@ async function main() {
   autoayah doctor
   autoayah library list
   autoayah render 25:7-10 [--mode ayahTafsir] [--aspect 9:16] [--reciter ID] [--tafsir ar.muyassar]
-                         [--translation en.sahih] [--export mp4|webm|png|srt|batch]
+                         [--translation en.sahih] [--basmala none|written|recited] [--export mp4|webm|png|srt|batch]
 
 AUTOAYAH_URL=${base}
 AUTOAYAH_TOKEN  session token from POST /api/auth/login (when APP_PASSWORD is set)`);

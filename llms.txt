@@ -65,6 +65,10 @@ There are two views: a single ayah (`ayah`, or `wordHighlight` to light words up
 
 `mushafPage` shows the scanned printed Madani page (quran.app public images + ayah coordinates), with a rebuilt 15-line text page as fallback. `mushafWords` is the same scanned page with each recited word boxed on the scan. `wordHighlight` and `mushafWords` need a reciter with word timings (`hasWordTimings` in /api/reciters); there is no estimated fallback.
 
+`basmala`: `none` (default) | `written` | `recited` — open the video with the Basmalah on its own slide: written, or
+recited by the chosen reciter (their Al-Fatiha 1:1, whatever kind of recording they have). A clip starting at Al-Fatiha
+1:1 skips it — that ayah is the Basmalah.
+
 ## CLI
 
 `autoayah render 25:7-10 --mode ayahTafsir --aspect 9:16`
