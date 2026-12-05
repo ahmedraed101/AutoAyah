@@ -274,6 +274,7 @@ export function Settings() {
                 </button>
               )}
             </div>
+            <p className="field-hint">{t("youtubeChannelHint")}</p>
             {ytMsg ? <p className="notice error">{ytMsg}</p> : null}
           </>
         )}

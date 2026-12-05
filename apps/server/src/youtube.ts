@@ -30,7 +30,9 @@ export function consentUrl(client: GoogleClient, publicUrl: string, state: strin
     response_type: "code",
     scope: "https://www.googleapis.com/auth/youtube.upload",
     access_type: "offline",
-    prompt: "consent",
+    // select_account reopens the account/channel chooser on every connect, so an account with several channels
+    // picks the one to publish to instead of Google quietly reusing the last choice.
+    prompt: "select_account consent",
     state,
   });
   return `${GOOGLE_AUTH_URL}?${params}`;
