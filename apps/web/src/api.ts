@@ -1,6 +1,7 @@
 import type {
   AppConfig,
   Job,
+  JobStatus,
   MediaRef,
   PlatformId,
   Project,
@@ -73,7 +74,11 @@ export const api = {
   draft: (config: VideoConfig, signal?: AbortSignal) =>
     json<PreviewResult>("/api/preview?draft=1", { method: "POST", body: JSON.stringify(config), signal }),
   createJob: (config: VideoConfig) => json<Job>("/api/jobs", { method: "POST", body: JSON.stringify(config) }),
-  jobs: () => json<Job[]>("/api/jobs"),
+  /** Newest first. `limit` is needed to see past the 50 most recent; `status: "active"` is the cheap progress poll. */
+  jobs: (query: { limit?: number; status?: JobStatus | "active" } = {}) => {
+    const params = new URLSearchParams(Object.entries(query).map(([key, value]) => [key, String(value)]));
+    return json<Job[]>(`/api/jobs${params.toString() ? `?${params}` : ""}`);
+  },
   job: (id: string) => json<Job>(`/api/jobs/${id}`),
   cancelJob: (id: string) => json<Job>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: string) => json<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),

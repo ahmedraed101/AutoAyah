@@ -283,7 +283,20 @@ app.post(
   handle(async (req, res) => res.json(await preview(VideoConfigSchema.parse(req.body), req.query.draft === "1"))),
 );
 
-app.get("/api/jobs", (req, res) => res.json(queue.list(Math.min(500, Number(req.query.limit) || 50))));
+const JobsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(5000).optional(),
+  status: z.enum(["queued", "rendering", "done", "failed", "cancelled", "active"]).optional(),
+});
+app.get(
+  "/api/jobs",
+  handle(async (req, res) => {
+    const { limit, status } = JobsQuerySchema.parse(req.query);
+    // "active" is the pair a progress poll needs. On its own it means every queued or rendering job, however
+    // many that is; a page showing the whole history asks for `limit` explicitly instead of the 50 newest.
+    const statuses = status === "active" ? (["queued", "rendering"] as const) : status ? [status] : undefined;
+    res.json(queue.list(limit ?? (statuses ? 5000 : 50), statuses));
+  }),
+);
 app.post(
   "/api/jobs",
   handle(async (req, res) => {

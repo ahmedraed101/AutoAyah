@@ -99,9 +99,16 @@ export class RenderQueue {
     return rowToJob(row, pos >= 0 ? pos + 1 : undefined);
   }
 
-  list(limit = 50): Job[] {
+  /** Newest first. A status filter reads only those rows, so following the active jobs stays cheap as the history grows. */
+  list(limit = 50, statuses?: readonly JobStatus[]): Job[] {
     const waiting = new Map(this.db.jobsByStatus("queued").map((j, i) => [j.id, i + 1]));
-    return this.db.listJobs(limit).map((r) => rowToJob(r, waiting.get(r.id)));
+    const rows = statuses
+      ? statuses
+          .flatMap((status) => this.db.jobsByStatus(status))
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, limit)
+      : this.db.listJobs(limit);
+    return rows.map((r) => rowToJob(r, waiting.get(r.id)));
   }
 
   countSince(isoTime: string): number {

@@ -15,6 +15,8 @@ Default: http://localhost:3737
 - POST /api/preview — body: VideoConfig → timeline + props (no render)
 - POST /api/preview?draft=1 — same, text only: no recitation audio or word timings, durations are estimates
 - POST /api/jobs — enqueue render
+- GET /api/jobs — render jobs, newest first; ?limit=N (default 50, at most 5000), ?status=queued|rendering|done|failed|cancelled|active
+  (active = queued or rendering, and returns all of them unless limit is set)
 - GET /api/jobs/:id
 - GET /api/jobs/:id/events — SSE progress
 - POST /api/jobs/:id/cancel | /api/jobs/:id/retry, DELETE /api/jobs/:id

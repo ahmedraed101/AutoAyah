@@ -45,7 +45,26 @@ export function openApiSpec(publicUrl: string) {
         },
       },
       "/api/jobs": {
-        get: { summary: "List render jobs", responses: { "200": { description: "Jobs" } } },
+        get: {
+          summary: "List render jobs, newest first",
+          parameters: [
+            {
+              name: "limit",
+              in: "query",
+              required: false,
+              description: "How many jobs to return at most. Defaults to 50 (or every matching job when a status is given).",
+              schema: { type: "integer", minimum: 1, maximum: 5000 },
+            },
+            {
+              name: "status",
+              in: "query",
+              required: false,
+              description: "Only jobs in this status. active means queued or rendering: a small answer for following progress.",
+              schema: { type: "string", enum: ["queued", "rendering", "done", "failed", "cancelled", "active"] },
+            },
+          ],
+          responses: { "200": { description: "Jobs" } },
+        },
         post: { summary: "Enqueue a render (identical finished renders are reused)", requestBody: configBody, responses: jobResponse },
       },
       "/api/jobs/{id}": {
