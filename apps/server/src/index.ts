@@ -21,6 +21,7 @@ import {
   type Job,
   type VideoConfig,
 } from "@autoayah/core";
+import { restFrame } from "@autoayah/templates";
 import {
   createFsCache,
   createResolver,
@@ -554,6 +555,20 @@ app.get("/api/youtube/progress", (_req, res) => {
   if (env.storageMode !== "db") return void res.json({ uploads: {} });
   res.json({ uploads: Object.fromEntries(youtubeUploads) });
 });
+/**
+ * Where the thumbnail should come from: the first ayah on screen, fully faded in. A video with a recited
+ * or written Basmalah opens with that slide instead, and every slide after the first takes a few frames to
+ * fade in — `restFrame` is where the app itself lands when jumping to an ayah.
+ */
+async function thumbnailAt(config: VideoConfig): Promise<number> {
+  try {
+    const { timeline } = await preview(config);
+    const slide = timeline.slides.find((s) => !s.ayah.basmalaIntro);
+    return slide ? restFrame(slide) / timeline.fps : 0;
+  } catch {
+    return 0; // the literal first frame is a fine fallback
+  }
+}
 app.post(
   "/api/youtube/upload",
   handle(async (req, res) => {
@@ -572,7 +587,7 @@ app.post(
     if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
     const job = queue.get(body.jobId);
     const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
-    if (!file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
+    if (!job || !file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
     const entry: { progress: number; done: boolean; url?: string; error?: string } = { progress: 0, done: false };
     youtubeUploads.set(body.jobId, entry);
     try {
@@ -581,12 +596,12 @@ app.post(
       const video = await uploadVideo(token, await readFile(file), body, (fraction) => {
         entry.progress = fraction;
       });
-      // The video's own first frame is the thumbnail. A channel YouTube hasn't verified for custom
-      // thumbnails refuses this; the video is already up, so the refusal only means the automatic
-      // thumbnail stays.
+      // The thumbnail is the first ayah on screen — past the Basmalah slide some videos open with, and
+      // past the slide's fade-in. A channel YouTube hasn't verified for custom thumbnails refuses this;
+      // the video is already up, so the refusal only means the automatic thumbnail stays.
       let thumbnail = false;
       try {
-        thumbnail = await setThumbnail(token, video.id, await firstFrameJpeg(file));
+        thumbnail = await setThumbnail(token, video.id, await firstFrameJpeg(file, await thumbnailAt(job.config)));
       } catch {
         /* keep the automatic thumbnail */
       }

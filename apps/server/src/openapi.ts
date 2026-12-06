@@ -168,7 +168,7 @@ export function openApiSpec(publicUrl: string) {
       "/api/youtube/upload": {
         post: {
           summary:
-            "Upload a finished MP4 render to the connected channel, set its thumbnail from the video's first frame, and record the youtube upload tick",
+            "Upload a finished MP4 render to the connected channel, set its thumbnail from the frame showing the first ayah, and record the youtube upload tick",
           requestBody: {
             content: {
               "application/json": {
