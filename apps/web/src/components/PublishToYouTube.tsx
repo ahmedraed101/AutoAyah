@@ -125,7 +125,13 @@ export function PublishToYouTube({ job, onDone }: { job: Job; onDone?: () => voi
                     </p>
                     <label className="field">
                       <span className="field-label">{t("title")}</span>
-                      <input dir="auto" maxLength={100} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+                      <input
+                        dir="auto"
+                        maxLength={100}
+                        autoComplete="off"
+                        value={draft.title}
+                        onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                      />
                     </label>
                     <label className="field">
                       <span className="field-label">{t("description")}</span>
@@ -133,13 +139,14 @@ export function PublishToYouTube({ job, onDone }: { job: Job; onDone?: () => voi
                         dir="auto"
                         rows={4}
                         maxLength={5000}
+                        autoComplete="off"
                         value={draft.description}
                         onChange={(e) => setDraft({ ...draft, description: e.target.value })}
                       />
                     </label>
                     <label className="field">
                       <span className="field-label">{t("tags")}</span>
-                      <input dir="auto" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
+                      <input dir="auto" autoComplete="off" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} />
                     </label>
                     <label className="field">
                       <span className="field-label">{t("privacy")}</span>
@@ -151,7 +158,7 @@ export function PublishToYouTube({ job, onDone }: { job: Job; onDone?: () => voi
                         </select>
                       </span>
                     </label>
-                    {error ? <p className="notice error">{error}</p> : null}
+                    {error ? <p className="notice error" aria-live="polite">{error}</p> : null}
                     <div className="btn-row">
                       <button
                         type="button"

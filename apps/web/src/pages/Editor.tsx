@@ -949,7 +949,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 <Icon name="download" size={18} />
                 {t("download")}
               </a>
-              <PublishToYouTube job={created} />
+              {/\.(mp4|webm)$/.test(created.outputUrl) ? <PublishToYouTube job={created} /> : null}
               <CaptionCopy config={config} />
             </div>
             <button type="button" className="icon-btn" aria-label={t("close")} onClick={() => setDismissedResult(created.id)}>

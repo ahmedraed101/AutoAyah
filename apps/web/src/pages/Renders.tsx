@@ -76,7 +76,7 @@ export function Renders() {
             </div>
             <div className="list-actions">
               {j.outputUrl ? <DownloadLink config={j.config} url={j.outputUrl} /> : null}
-              {j.status === "done" && j.outputUrl ? <PublishToYouTube job={j} /> : null}
+              {j.status === "done" && j.outputUrl && /\.(mp4|webm)$/.test(j.outputUrl) ? <PublishToYouTube job={j} /> : null}
               {ACTIVE.has(j.status) ? (
                 <button type="button" className="btn btn-quiet" onClick={() => act(api.cancelJob(j.id))}>
                   {t("cancel")}
