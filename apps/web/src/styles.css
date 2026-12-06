@@ -2612,3 +2612,129 @@ input[type="range"]::-moz-range-thumb {
   background: color-mix(in srgb, var(--tomato) 14%, transparent);
   font-weight: 600;
 }
+
+/* ---------- publish sheet: the YouTube card before posting ---------- */
+
+.sheet-wide {
+  width: min(820px, 100%);
+}
+
+.sheet-narrow {
+  width: min(460px, 100%);
+}
+
+.publish-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.publish-single {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 720px) {
+  .publish-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.yt-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.yt-thumb {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--stage);
+}
+
+.yt-thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 0;
+}
+
+.yt-duration {
+  position: absolute;
+  inset-inline-end: 6px;
+  bottom: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.78);
+  color: #fff;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yt-frames {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.btn-tiny {
+  min-height: 30px;
+  padding: 0 9px;
+  gap: 3px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.yt-at {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yt-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.yt-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.yt-channel {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.yt-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+.yt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}

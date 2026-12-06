@@ -4,6 +4,8 @@ const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos";
+/** The thumbnail endpoint is its own upload URI — it does not hang off the videos one. */
+const YOUTUBE_THUMBNAILS = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set";
 
 export type GoogleClient = { clientId: string; clientSecret: string };
 
@@ -172,17 +174,22 @@ export async function uploadVideo(
 }
 
 /**
- * Sets the video's thumbnail image. A channel that YouTube has not verified for custom thumbnails refuses
- * this; the refusal is reported, not thrown — the video is already up and stays up.
+ * Sets the video's thumbnail image. A channel YouTube has not verified for custom thumbnails refuses this;
+ * the refusal is reported, not thrown — the video is already up and stays up.
+ *
+ * `thumbnails/set` is a media-upload method: it lives under `/upload/youtube/v3/thumbnails/set`, not under
+ * the videos upload URI, and it wants `uploadType=media` with the JPEG as the raw body.
  */
-export async function setThumbnail(token: string, videoId: string, image: Buffer): Promise<boolean> {
-  const res = await fetch(`${YOUTUBE_UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}`, {
+export async function setThumbnail(token: string, videoId: string, image: Buffer): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetch(`${YOUTUBE_THUMBNAILS}?videoId=${encodeURIComponent(videoId)}&uploadType=media`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" },
     body: new Uint8Array(image),
     signal: AbortSignal.timeout(30_000),
   });
-  return res.ok;
+  // Google's own words are the only way to tell "not verified" from "bad image" from "quota".
+  if (!res.ok) return { ok: false, error: await apiError("YouTube thumbnail", res) };
+  return { ok: true };
 }
 
 async function apiError(what: string, res: Response): Promise<string> {

@@ -181,12 +181,52 @@ export function openApiSpec(publicUrl: string) {
                     description: { type: "string" },
                     tags: { type: "array", items: { type: "string" } },
                     privacyStatus: { type: "string", enum: ["private", "unlisted", "public"] },
+                    thumbnailAt: { type: "number", description: "Second the thumbnail frame is taken from; defaults to the first ayah" },
                   },
                 },
               },
             },
           },
-          responses: { "200": { description: "Upload with the watch link; thumbnail is false when YouTube kept the automatic one" } },
+          responses: {
+            "200": { description: "Upload with the watch link; thumbnail is false when YouTube refused the image, and thumbnailError says why" },
+          },
+        },
+      },
+      "/api/youtube/thumbnail/{jobId}/time": {
+        get: {
+          summary: "The second the publish sheet starts its thumbnail on (the first ayah) and the video's length",
+          parameters: [{ name: "jobId", in: "path", required: true, schema: { type: "string" } }],
+          responses: { "200": { description: "{ at, duration }" } },
+        },
+      },
+      "/api/youtube/thumbnail/{jobId}": {
+        get: {
+          summary: "The exact JPEG the upload would send as the thumbnail, at ?at= seconds (the first ayah by default)",
+          parameters: [
+            { name: "jobId", in: "path", required: true, schema: { type: "string" } },
+            { name: "at", in: "query", required: false, schema: { type: "number" } },
+          ],
+          responses: { "200": { description: "image/jpeg" } },
+        },
+      },
+      "/api/youtube/thumbnail": {
+        post: {
+          summary: "Re-apply the thumbnail of a video already on the channel, without uploading it again",
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["jobId"],
+                  properties: {
+                    jobId: { type: "string" },
+                    at: { type: "number", description: "Second the frame is taken from; defaults to the first ayah" },
+                  },
+                },
+              },
+            },
+          },
+          responses: { "200": { description: "{ ok, videoId, at } or the reason YouTube refused it" } },
         },
       },
       "/api/youtube/progress": {

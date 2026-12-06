@@ -294,7 +294,11 @@ function UnitPanel({
           </a>
         ) : null}
         {unit.status === "done" && unit.job?.outputUrl && /\.(mp4|webm)$/.test(unit.job.outputUrl) ? (
-          <PublishToYouTube job={unit.job} onDone={onRefresh} />
+          <PublishToYouTube
+            job={unit.job}
+            onDone={onRefresh}
+            youtubeUrl={unit.uploads.find((u) => u.platform === "youtube" && u.url)?.url ?? undefined}
+          />
         ) : null}
         <button type="button" className="btn btn-primary" disabled={busy || active} onClick={() => void run()}>
           {unit.status === "none" ? t("generateUnit") : t("regenerateUnit")}

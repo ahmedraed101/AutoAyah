@@ -1,7 +1,17 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { api } from "./api";
 
-export type YoutubeUploadState = { progress: number; done: boolean; url?: string; error?: string };
+export type YoutubeUploadState = {
+  progress: number;
+  done: boolean;
+  url?: string;
+  error?: string;
+  /** `false` once the video is up but YouTube kept the automatic thumbnail; the reason is in `thumbnailError`. */
+  thumbnail?: boolean;
+  thumbnailError?: string;
+  /** The frame used, so a repair re-sends the exact same image. */
+  thumbnailAt?: number;
+};
 
 /**
  * YouTube uploads run in the background, away from any page: this module owns their state so the progress
@@ -24,7 +34,15 @@ const emit = () => {
 const merge = (id: string, state: YoutubeUploadState) => {
   const prev = states.get(id);
   if (prev?.done) return;
-  if (prev?.progress === state.progress && prev.done === state.done && prev.url === state.url && prev.error === state.error) return;
+  const same =
+    prev?.progress === state.progress &&
+    prev.done === state.done &&
+    prev.url === state.url &&
+    prev.error === state.error &&
+    prev.thumbnail === state.thumbnail &&
+    prev.thumbnailError === state.thumbnailError &&
+    prev.thumbnailAt === state.thumbnailAt;
+  if (same) return;
   states.set(id, state);
   emit();
 };
@@ -61,7 +79,14 @@ export const syncUploads = () => {
 /** Starts publishing in the background: the upload runs to completion even if the page changes. */
 export function startUpload(
   jobId: string,
-  body: { title: string; description?: string; tags?: string[]; privacyStatus: "private" | "unlisted" | "public" },
+  body: {
+    title: string;
+    description?: string;
+    tags?: string[];
+    privacyStatus: "private" | "unlisted" | "public";
+    /** The frame the sheet showed; the server sends that exact image as the thumbnail. */
+    thumbnailAt?: number;
+  },
 ): void {
   if (states.get(jobId) && !states.get(jobId)!.done) return; // one attempt per video at a time
   states.set(jobId, { progress: 0, done: false });
@@ -69,8 +94,25 @@ export function startUpload(
   if (!poller) poller = setInterval(poll, 1000);
   void api
     .youtubeUpload({ jobId, ...body })
-    .then((upload) => merge(jobId, { progress: 1, done: true, url: upload.url ?? undefined }))
+    .then((upload) =>
+      merge(jobId, {
+        progress: 1,
+        done: true,
+        url: upload.url ?? undefined,
+        thumbnail: upload.thumbnail,
+        thumbnailError: upload.thumbnailError,
+        thumbnailAt: upload.thumbnailAt,
+      }),
+    )
     .catch((e: Error) => merge(jobId, { progress: 0, done: true, error: e.message }));
+}
+
+/** Records that a published video's thumbnail was re-applied, so the row stops warning about it. */
+export function noteThumbnailFixed(jobId: string): void {
+  const prev = states.get(jobId);
+  if (!prev?.done) return;
+  states.set(jobId, { ...prev, thumbnail: true, thumbnailError: undefined });
+  emit();
 }
 
 /** The publish state of one video, shared by every page the video appears on. */

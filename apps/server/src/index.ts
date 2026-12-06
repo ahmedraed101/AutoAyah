@@ -550,7 +550,18 @@ app.delete("/api/youtube/token", (_req, res) => {
   res.json({ ok: true });
 });
 /** One progress slot per job, replaced by each new attempt. Kept in memory only. */
-const youtubeUploads = new Map<string, { progress: number; done: boolean; url?: string; error?: string }>();
+type YoutubeUploadProgress = {
+  progress: number;
+  done: boolean;
+  url?: string;
+  error?: string;
+  /** Set once the run finishes: false means YouTube kept the automatic thumbnail, and why is in `thumbnailError`. */
+  thumbnail?: boolean;
+  thumbnailError?: string;
+  /** The frame the thumbnail was taken from, so a repair reuses the exact one. */
+  thumbnailAt?: number;
+};
+const youtubeUploads = new Map<string, YoutubeUploadProgress>();
 app.get("/api/youtube/progress", (_req, res) => {
   if (env.storageMode !== "db") return void res.json({ uploads: {} });
   res.json({ uploads: Object.fromEntries(youtubeUploads) });
@@ -560,15 +571,88 @@ app.get("/api/youtube/progress", (_req, res) => {
  * or written Basmalah opens with that slide instead, and every slide after the first takes a few frames to
  * fade in — `restFrame` is where the app itself lands when jumping to an ayah.
  */
-async function thumbnailAt(config: VideoConfig): Promise<number> {
+async function thumbnailFrame(config: VideoConfig): Promise<{ at: number; duration: number }> {
   try {
     const { timeline } = await preview(config);
     const slide = timeline.slides.find((s) => !s.ayah.basmalaIntro);
-    return slide ? restFrame(slide) / timeline.fps : 0;
+    return { at: slide ? restFrame(slide) / timeline.fps : 0, duration: timeline.totalSeconds };
   } catch {
-    return 0; // the literal first frame is a fine fallback
+    return { at: 0, duration: 0 }; // the literal first frame is a fine fallback
   }
 }
+
+const thumbnailAt = async (config: VideoConfig) => (await thumbnailFrame(config)).at;
+
+/** The MP4 a published video is read from; the thumbnail is always a frame of the finished render. */
+function finishedMp4(jobId: string): { job: Job; file: string } | { error: string } {
+  const job = queue.get(jobId);
+  const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
+  if (!job || !file || !existsSync(file)) return { error: "That video has no finished MP4 on disk — render it again first" };
+  return { job, file };
+}
+
+/** "https://youtu.be/ID" (or a watch URL) → the video id `thumbnails/set` needs. */
+function youtubeVideoId(url: string): string | undefined {
+  return /youtu\.be\/([\w-]{6,})/.exec(url)?.[1] ?? /[?&]v=([\w-]{6,})/.exec(url)?.[1];
+}
+
+/** Applies the thumbnail to an already-published video, without touching the upload. */
+async function applyThumbnail(token: string, videoId: string, file: string, at: number) {
+  const result = await setThumbnail(token, videoId, await firstFrameJpeg(file, at));
+  if (!result.ok) console.warn(`[youtube] thumbnail for ${videoId} refused: ${result.error}`);
+  return result;
+}
+
+/** Where the publish sheet's frame starts, before any nudge: the first ayah, from the video itself. */
+app.get(
+  "/api/youtube/thumbnail/:jobId/time",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const found = finishedMp4(String(req.params.jobId));
+    if ("error" in found) throw new Error(found.error);
+    res.json(await thumbnailFrame(found.job.config));
+  }),
+);
+
+/** The exact image the upload would send at `at` — the sheet's preview, and the repair button's source. */
+app.get(
+  "/api/youtube/thumbnail/:jobId",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const found = finishedMp4(String(req.params.jobId));
+    if ("error" in found) throw new Error(found.error);
+    const asked = z.coerce.number().min(0).max(6 * 60 * 60).safeParse(req.query.at);
+    const at = asked.success ? asked.data : await thumbnailAt(found.job.config);
+    // A nudge past the last frame still answers with a picture: the opening one is nearest to the choice.
+    const jpeg = await firstFrameJpeg(found.file, at).catch(() => firstFrameJpeg(found.file, 0));
+    res.set("Cache-Control", "no-store").type("image/jpeg").send(jpeg);
+  }),
+);
+
+/** Re-applies the thumbnail of a video that is already on the channel. Costs thumbnail quota only. */
+app.post(
+  "/api/youtube/thumbnail",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const body = z
+      .object({ jobId: z.string().min(1), at: z.number().min(0).max(6 * 60 * 60).optional() })
+      .parse(req.body ?? {});
+    const client = googleClient();
+    const stored = youtubeTokens();
+    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
+    const found = finishedMp4(body.jobId);
+    if ("error" in found) throw new Error(found.error);
+    const row = db.listUploads([body.jobId]).find((u) => u.platform === "youtube" && u.url);
+    const videoId = row?.url ? youtubeVideoId(row.url) : undefined;
+    if (!videoId) throw new Error("That video is not on the channel yet — publish it first");
+    const { token, stored: refreshed } = await accessToken(client, stored);
+    store.setJson("google_tokens", refreshed);
+    const at = body.at ?? (await thumbnailAt(found.job.config));
+    const result = await applyThumbnail(token, videoId, found.file, at);
+    if (!result.ok) throw new Error(result.error ?? "YouTube refused the thumbnail");
+    res.json({ ok: true, videoId, at, thumbnail: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` });
+  }),
+);
 app.post(
   "/api/youtube/upload",
   handle(async (req, res) => {
@@ -578,8 +662,15 @@ app.post(
         jobId: z.string().min(1),
         title: z.string().trim().min(1).max(100),
         description: z.string().max(5000).optional(),
-        tags: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+        // YouTube's own limits: 30 keywords, 500 characters of them together.
+        tags: z
+          .array(z.string().trim().min(1).max(100))
+          .max(30)
+          .refine((tags) => tags.join(",").length <= 500, "Keywords are over YouTube's 500-character limit")
+          .optional(),
         privacyStatus: z.enum(["private", "unlisted", "public"]).default("unlisted"),
+        /** The frame the sheet previewed; absent means "the first ayah". */
+        thumbnailAt: z.number().min(0).max(6 * 60 * 60).optional(),
       })
       .parse(req.body ?? {});
     const client = googleClient();
@@ -588,7 +679,7 @@ app.post(
     const job = queue.get(body.jobId);
     const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
     if (!job || !file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
-    const entry: { progress: number; done: boolean; url?: string; error?: string } = { progress: 0, done: false };
+    const entry: YoutubeUploadProgress = { progress: 0, done: false };
     youtubeUploads.set(body.jobId, entry);
     try {
       const { token, stored: refreshed } = await accessToken(client, stored);
@@ -596,19 +687,27 @@ app.post(
       const video = await uploadVideo(token, await readFile(file), body, (fraction) => {
         entry.progress = fraction;
       });
-      // The thumbnail is the first ayah on screen — past the Basmalah slide some videos open with, and
-      // past the slide's fade-in. A channel YouTube hasn't verified for custom thumbnails refuses this;
-      // the video is already up, so the refusal only means the automatic thumbnail stays.
-      let thumbnail = false;
-      try {
-        thumbnail = await setThumbnail(token, video.id, await firstFrameJpeg(file, await thumbnailAt(job.config)));
-      } catch {
-        /* keep the automatic thumbnail */
-      }
+      // The thumbnail is a frame of the finished video — the one the sheet previewed, or the first ayah.
+      // A refusal (channel not verified for custom thumbnails, quota, bad image) keeps the video up and is
+      // reported with YouTube's own wording instead of disappearing.
+      const at = body.thumbnailAt ?? (await thumbnailAt(job.config));
+      entry.thumbnailAt = at;
+      const result = await applyThumbnail(token, video.id, file, at).catch((e: Error) => ({
+        ok: false,
+        error: e.message,
+      }));
+      entry.thumbnail = result.ok;
+      entry.thumbnailError = result.ok ? undefined : result.error;
       entry.done = true;
       entry.url = video.url;
       // The tick is the point: the video shows up as published, with its real watch link.
-      res.json({ ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }), videoId: video.id, thumbnail });
+      res.json({
+        ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }),
+        videoId: video.id,
+        thumbnail: result.ok,
+        thumbnailError: entry.thumbnailError,
+        thumbnailAt: at,
+      });
     } catch (e) {
       entry.done = true;
       entry.error = (e as Error).message;

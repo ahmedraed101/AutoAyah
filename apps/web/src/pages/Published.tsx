@@ -324,7 +324,13 @@ function PubRow({ row, selected, onToggle, onDone }: { row: Row; selected: boole
             <span className="label-wide">{t("download")}</span>
           </a>
         ) : null}
-        {/\.(mp4|webm)$/.test(url) ? <PublishToYouTube job={row.job} onDone={onDone} /> : null}
+        {/\.(mp4|webm)$/.test(url) ? (
+          <PublishToYouTube
+            job={row.job}
+            onDone={onDone}
+            youtubeUrl={row.uploads.find((u) => u.platform === "youtube" && u.url)?.url ?? undefined}
+          />
+        ) : null}
       </div>
     </li>
   );

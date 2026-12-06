@@ -4,7 +4,7 @@ import { entryName, useCatalog, type Catalog } from "./catalog";
 import { useDivisionTitle } from "./components/SurahLabel";
 import { localDigits, useSurahs, type Surah } from "./surahs";
 
-export type Caption = { title: string; tags: string[]; text: string };
+export type Caption = { title: string; tags: string[]; keywords: string[]; text: string };
 
 const TASHKEEL = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
 /** Diacritics and normalizations stripped, so typing without tashkeel still matches. */
@@ -91,7 +91,38 @@ export function videoCaption(config: VideoConfig, surahs: Surah[], catalog: Cata
     ? [hashtag(reciter.short), "#قران", "#قران_كريم", ...surahTags.flatMap((s) => [hashtag(s), hashtag(`سورة ${s}`)])]
     : ["#Quran", "#QuranRecitation", ...surahTags.map((s) => hashtag(s.replace(/[-\s]/g, ""))), hashtag(englishTag(reciter.short))];
   const unique = [...new Set(tags)].filter((tag) => tag.length > 1);
-  return { title, tags: unique, text: `${title} ${unique.join(" ")}` };
+
+  // YouTube's keyword field: what people type into search, without hashtags. Both languages are kept
+  // because the channel's audience searches in both, and the title is only one of them.
+  const s = surahName(config.surah);
+  const lastSurah = last !== config.surah ? surahName(last) : undefined;
+  const keywords = [
+    ...(ar
+      ? ["القرآن الكريم", "قرآن", "تلاوة", "تلاوة قرآنية", s, `سورة ${s}`]
+      : ["Quran", "Quran recitation", "Holy Quran", "tilawat", s, `Surah ${s}`]),
+    ...(lastSurah ? [lastSurah, ar ? `سورة ${lastSurah}` : `Surah ${lastSurah}`] : []),
+    reciter.short,
+    ...(ar ? [`الشيخ ${reciter.short}`] : [englishTag(reciter.short)]),
+    ...(tafsir ? [tafsir, ar ? `تفسير ${tafsir}` : `tafsir ${tafsir}`] : []),
+    ...(translation ? [translation, ar ? `ترجمة ${translation}` : `translation ${translation}`] : []),
+    ...(highlight ? [ar ? "تحديد الكلمات" : "word by word"] : []),
+    ...(division ? [division] : []),
+  ]
+    .map((k) => k.replace(/[#"]/g, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  const seenKeywords = new Set<string>();
+  let keywordChars = 0;
+  const uniqueKeywords: string[] = [];
+  for (const keyword of keywords) {
+    const key = keyword.toLowerCase();
+    if (seenKeywords.has(key)) continue;
+    if (uniqueKeywords.length >= 30 || keywordChars + keyword.length + 1 > 500) break;
+    seenKeywords.add(key);
+    keywordChars += keyword.length + 1;
+    uniqueKeywords.push(keyword);
+  }
+
+  return { title, tags: unique, keywords: uniqueKeywords, text: `${title} ${unique.join(" ")}` };
 }
 
 export function useCaption(config: VideoConfig): Caption {

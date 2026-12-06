@@ -140,13 +140,37 @@ export const api = {
   clearUpload: (jobId: string, platform: PlatformId) => json<{ ok: boolean }>(`/api/uploads/${jobId}/${platform}`, { method: "DELETE" }),
   published: () => json<{ items: { job: Job; uploads: Upload[] }[] }>("/api/published"),
   youtubeDisconnect: () => json<{ ok: boolean }>("/api/youtube/token", { method: "DELETE" }),
-  youtubeUpload: (body: { jobId: string; title: string; description?: string; tags?: string[]; privacyStatus: "private" | "unlisted" | "public" }) =>
-    json<Upload & { videoId: string; thumbnail: boolean }>("/api/youtube/upload", { method: "POST", body: JSON.stringify(body) }),
+  youtubeUpload: (body: {
+    jobId: string;
+    title: string;
+    description?: string;
+    tags?: string[];
+    privacyStatus: "private" | "unlisted" | "public";
+    thumbnailAt?: number;
+  }) =>
+    json<Upload & { videoId: string; thumbnail: boolean; thumbnailError?: string; thumbnailAt: number }>("/api/youtube/upload", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  /** The frame the sheet should start on (the first ayah) and the video's length, both from its own timeline. */
+  youtubeThumbnailTime: (jobId: string) => json<{ at: number; duration: number }>(`/api/youtube/thumbnail/${jobId}/time`),
+  /** Re-applies the thumbnail of a video already on the channel — no second upload. */
+  youtubeSetThumbnail: (body: { jobId: string; at?: number }) =>
+    json<{ ok: boolean; videoId: string; at: number }>("/api/youtube/thumbnail", { method: "POST", body: JSON.stringify(body) }),
   youtubeProgress: () =>
-    json<{ uploads: Record<string, { progress: number; done: boolean; url?: string; error?: string }> }>("/api/youtube/progress"),
+    json<{
+      uploads: Record<
+        string,
+        { progress: number; done: boolean; url?: string; error?: string; thumbnail?: boolean; thumbnailError?: string; thumbnailAt?: number }
+      >;
+    }>("/api/youtube/progress"),
   storage: () => json<StorageInfo>("/api/storage"),
   clearRenders: () => json<{ removed: number }>("/api/jobs/clear", { method: "POST", body: JSON.stringify({}) }),
   clearProjects: () => json<{ removed: number }>("/api/projects/clear", { method: "POST", body: JSON.stringify({}) }),
   clearSeries: () => json<{ removed: number }>("/api/series/clear", { method: "POST", body: JSON.stringify({}) }),
   clearLibrary: () => json<{ removed: number; importsKept: number }>("/api/library/clear", { method: "POST", body: JSON.stringify({}) }),
 };
+
+/** The thumbnail image itself, for an `<img src>`: the very frame the upload will send. */
+export const thumbnailUrl = (jobId: string, at?: number) =>
+  `/api/youtube/thumbnail/${encodeURIComponent(jobId)}${at == null ? "" : `?at=${at.toFixed(3)}`}`;
