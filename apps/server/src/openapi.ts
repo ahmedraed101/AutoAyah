@@ -167,7 +167,8 @@ export function openApiSpec(publicUrl: string) {
       },
       "/api/youtube/upload": {
         post: {
-          summary: "Upload a finished MP4 render to the connected channel and record the youtube upload tick",
+          summary:
+            "Upload a finished MP4 render to the connected channel, set its thumbnail from the video's first frame, and record the youtube upload tick",
           requestBody: {
             content: {
               "application/json": {
@@ -185,8 +186,11 @@ export function openApiSpec(publicUrl: string) {
               },
             },
           },
-          responses: { "200": { description: "Upload with the watch link" } },
+          responses: { "200": { description: "Upload with the watch link; thumbnail is false when YouTube kept the automatic one" } },
         },
+      },
+      "/api/youtube/progress": {
+        get: { summary: "Upload progress per job for the browser: progress, done, watch link or error", responses: { "200": { description: "{ uploads: { [jobId]: { progress, done, url?, error? } } }" } } },
       },
       "/api/storage": {
         get: { summary: "Counts and disk sizes of finished renders, saved projects, series and the content cache", responses: { "200": { description: "{ renders, renderBytes, projects, series, cacheEntries, cacheBytes }" } } },

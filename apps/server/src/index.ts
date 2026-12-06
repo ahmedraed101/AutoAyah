@@ -50,9 +50,9 @@ import { mountMcp } from "./mcp.js";
 import { openApiSpec } from "./openapi.js";
 import { isTerminal, RenderQueue } from "./queue.js";
 import { SeriesService } from "./series.js";
-import { buildProps, getServeUrl, renderJob } from "./render.js";
+import { buildProps, firstFrameJpeg, getServeUrl, renderJob } from "./render.js";
 import { DbStore, type ApiKeys } from "./stores.js";
-import { accessToken, connectTokens, consentUrl, newState, uploadVideo, type StoredTokens } from "./youtube.js";
+import { accessToken, connectTokens, consentUrl, newState, setThumbnail, uploadVideo, type StoredTokens } from "./youtube.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = loadEnv();
@@ -548,6 +548,12 @@ app.delete("/api/youtube/token", (_req, res) => {
   if (env.storageMode === "db") store.deleteJson("google_tokens");
   res.json({ ok: true });
 });
+/** One progress slot per job, replaced by each new attempt. Kept in memory only. */
+const youtubeUploads = new Map<string, { progress: number; done: boolean; url?: string; error?: string }>();
+app.get("/api/youtube/progress", (_req, res) => {
+  if (env.storageMode !== "db") return void res.json({ uploads: {} });
+  res.json({ uploads: Object.fromEntries(youtubeUploads) });
+});
 app.post(
   "/api/youtube/upload",
   handle(async (req, res) => {
@@ -567,11 +573,32 @@ app.post(
     const job = queue.get(body.jobId);
     const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
     if (!file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
-    const { token, stored: refreshed } = await accessToken(client, stored);
-    store.setJson("google_tokens", refreshed);
-    const video = await uploadVideo(token, await readFile(file), body);
-    // The tick is the point: the video shows up as published, with its real watch link.
-    res.json({ ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }), videoId: video.id });
+    const entry: { progress: number; done: boolean; url?: string; error?: string } = { progress: 0, done: false };
+    youtubeUploads.set(body.jobId, entry);
+    try {
+      const { token, stored: refreshed } = await accessToken(client, stored);
+      store.setJson("google_tokens", refreshed);
+      const video = await uploadVideo(token, await readFile(file), body, (fraction) => {
+        entry.progress = fraction;
+      });
+      // The video's own first frame is the thumbnail. A channel YouTube hasn't verified for custom
+      // thumbnails refuses this; the video is already up, so the refusal only means the automatic
+      // thumbnail stays.
+      let thumbnail = false;
+      try {
+        thumbnail = await setThumbnail(token, video.id, await firstFrameJpeg(file));
+      } catch {
+        /* keep the automatic thumbnail */
+      }
+      entry.done = true;
+      entry.url = video.url;
+      // The tick is the point: the video shows up as published, with its real watch link.
+      res.json({ ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }), videoId: video.id, thumbnail });
+    } catch (e) {
+      entry.done = true;
+      entry.error = (e as Error).message;
+      throw e;
+    }
   }),
 );
 

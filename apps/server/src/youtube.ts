@@ -112,8 +112,14 @@ export type UploadMeta = {
 /**
  * Resumable upload: open a session with the video's metadata, then send the file in ~8 MB chunks so a slow
  * connection never sits inside one request (and a dropped one could resume from the last acknowledged byte).
+ * Google answers each chunk with the bytes it has committed, which is the upload's real progress.
  */
-export async function uploadVideo(token: string, file: Buffer, meta: UploadMeta): Promise<{ id: string; url: string }> {
+export async function uploadVideo(
+  token: string,
+  file: Buffer,
+  meta: UploadMeta,
+  onProgress?: (fraction: number) => void,
+): Promise<{ id: string; url: string }> {
   const init = await fetch(`${YOUTUBE_UPLOAD}?uploadType=resumable&part=snippet,status`, {
     method: "POST",
     headers: {
@@ -136,6 +142,7 @@ export async function uploadVideo(token: string, file: Buffer, meta: UploadMeta)
   if (!init.ok) throw new Error(await apiError("YouTube upload", init));
   const location = init.headers.get("location");
   if (!location) throw new Error("YouTube returned no upload session");
+  onProgress?.(0);
 
   const chunk = 8 * 1024 * 1024;
   for (let start = 0; start < file.length; start += chunk) {
@@ -150,11 +157,32 @@ export async function uploadVideo(token: string, file: Buffer, meta: UploadMeta)
     if (res.status === 200 || res.status === 201) {
       const video = (await res.json().catch(() => ({}))) as { id?: string };
       if (!video.id) throw new Error("YouTube returned no video id");
+      onProgress?.(1);
       return { id: video.id, url: `https://youtu.be/${video.id}` };
     }
-    if (res.status !== 308) throw new Error(await apiError("YouTube upload", res));
+    if (res.status === 308) {
+      // "Range: bytes=0-N" is how much of the file YouTube has safely stored so far.
+      const stored = Number(/bytes=0-(\d+)/.exec(res.headers.get("range") ?? "")?.[1] ?? end);
+      onProgress?.((stored + 1) / file.length);
+      continue;
+    }
+    throw new Error(await apiError("YouTube upload", res));
   }
   throw new Error("The render file is empty");
+}
+
+/**
+ * Sets the video's thumbnail image. A channel that YouTube has not verified for custom thumbnails refuses
+ * this; the refusal is reported, not thrown — the video is already up and stays up.
+ */
+export async function setThumbnail(token: string, videoId: string, image: Buffer): Promise<boolean> {
+  const res = await fetch(`${YOUTUBE_UPLOAD}/thumbnails/set?videoId=${encodeURIComponent(videoId)}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg" },
+    body: new Uint8Array(image),
+    signal: AbortSignal.timeout(30_000),
+  });
+  return res.ok;
 }
 
 async function apiError(what: string, res: Response): Promise<string> {

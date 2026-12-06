@@ -141,7 +141,9 @@ export const api = {
   published: () => json<{ items: { job: Job; uploads: Upload[] }[] }>("/api/published"),
   youtubeDisconnect: () => json<{ ok: boolean }>("/api/youtube/token", { method: "DELETE" }),
   youtubeUpload: (body: { jobId: string; title: string; description?: string; tags?: string[]; privacyStatus: "private" | "unlisted" | "public" }) =>
-    json<Upload & { videoId: string }>("/api/youtube/upload", { method: "POST", body: JSON.stringify(body) }),
+    json<Upload & { videoId: string; thumbnail: boolean }>("/api/youtube/upload", { method: "POST", body: JSON.stringify(body) }),
+  youtubeProgress: () =>
+    json<{ uploads: Record<string, { progress: number; done: boolean; url?: string; error?: string }> }>("/api/youtube/progress"),
   storage: () => json<StorageInfo>("/api/storage"),
   clearRenders: () => json<{ removed: number }>("/api/jobs/clear", { method: "POST", body: JSON.stringify({}) }),
   clearProjects: () => json<{ removed: number }>("/api/projects/clear", { method: "POST", body: JSON.stringify({}) }),

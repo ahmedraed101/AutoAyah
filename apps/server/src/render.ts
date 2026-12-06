@@ -168,6 +168,22 @@ function hasFfmpeg() {
   return ffmpegChecked;
 }
 
+/** The video's first frame as a JPEG — the honest thumbnail for a YouTube upload. */
+export async function firstFrameJpeg(file: string): Promise<Buffer> {
+  if (!hasFfmpeg()) throw new Error("ffmpeg is not installed");
+  return await new Promise((resolve, reject) => {
+    const parts: Buffer[] = [];
+    const proc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", file, "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"]);
+    proc.stdout.on("data", (chunk) => parts.push(chunk));
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      const image = Buffer.concat(parts);
+      if (code === 0 && image.length) resolve(image);
+      else reject(new Error(`ffmpeg could not read the first frame (exit ${code})`));
+    });
+  });
+}
+
 /** Consecutive frames with the same key collapse into one run: [first frame, length]. */
 function distinctRuns(keys: string[]): [number, number][] {
   const runs: [number, number][] = [];
