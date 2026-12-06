@@ -8,6 +8,7 @@ import { CaptionCopy } from "../components/Caption";
 import { Icon } from "../components/Icon";
 import { NeedsDb } from "../components/NeedsDb";
 import { Empty, SurahLabel } from "../components/SurahLabel";
+import { PublishToYouTube } from "../components/PublishToYouTube";
 import { UploadTicks } from "../components/UploadTicks";
 import { useEditor } from "../store";
 import { localDigits } from "../surahs";
@@ -272,6 +273,7 @@ function UnitPanel({
             {t("download")}
           </a>
         ) : null}
+        {unit.status === "done" && unit.job ? <PublishToYouTube job={unit.job} onDone={onRefresh} /> : null}
         <button type="button" className="btn btn-primary" disabled={busy || active} onClick={() => void run()}>
           {unit.status === "none" ? t("generateUnit") : t("regenerateUnit")}
         </button>

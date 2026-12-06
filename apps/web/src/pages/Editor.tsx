@@ -25,6 +25,7 @@ import { api, type MediaResult, type PreviewResult } from "../api";
 import { browserStore } from "../browserStore";
 import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } from "../components/controls";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
@@ -948,6 +949,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 <Icon name="download" size={18} />
                 {t("download")}
               </a>
+              <PublishToYouTube job={created} />
               <CaptionCopy config={config} />
             </div>
             <button type="button" className="icon-btn" aria-label={t("close")} onClick={() => setDismissedResult(created.id)}>

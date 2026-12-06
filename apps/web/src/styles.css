@@ -91,6 +91,7 @@ button:disabled {
 }
 
 input:not([type="range"], [type="color"], [type="checkbox"], [type="radio"]),
+textarea,
 select {
   font: inherit;
   font-size: 16px;
@@ -103,7 +104,13 @@ select {
   border-radius: var(--r-sm);
 }
 
+textarea {
+  padding: 10px 12px;
+  resize: vertical;
+}
+
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline-offset: 0;
   border-color: var(--turq);
@@ -2292,6 +2299,64 @@ input[type="range"]::-moz-range-thumb {
 
 .upload-row.is-target .switch-row span {
   font-weight: 600;
+}
+
+/* ---------- sheets (publish dialog, video player) ---------- */
+
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(6 14 22 / 0.66);
+}
+
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.publish-done {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--turq-soft);
+}
+
+.publish-done .icon {
+  flex: none;
+  color: var(--turq);
+}
+
+.publish-done div {
+  display: grid;
+  gap: 2px;
+}
+
+.sheet video {
+  width: 100%;
+  border-radius: var(--r-sm);
+  background: #000;
 }
 
 @media (max-width: 1199px) {

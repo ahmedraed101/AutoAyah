@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { PLATFORMS, type Job, type PlatformId, type Upload } from "@autoayah/core";
 import { api } from "../api";
-import { downloadName, useCaption, type Caption } from "../caption";
+import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
 import { Icon } from "../components/Icon";
 import { NeedsDb } from "../components/NeedsDb";
+import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
 import { UploadTicks } from "../components/UploadTicks";
-import { useEditor } from "../store";
 
 type Row = { job: Job; uploads: Upload[] };
 type Filter = "all" | "none" | "missing";
@@ -111,7 +111,7 @@ function PublishedRow({ row, onChange }: { row: Row; onChange: () => void }) {
         />
         <CaptionCopy config={row.job.config} />
         <UploadTicks jobId={row.job.id} uploads={row.uploads} onChange={onChange} />
-        <PublishToYouTube job={row.job} caption={caption} onDone={onChange} />
+        <PublishToYouTube job={row.job} onDone={onChange} />
       </div>
       {row.job.outputUrl ? (
         <div className="list-actions">
@@ -122,94 +122,5 @@ function PublishedRow({ row, onChange }: { row: Row; onChange: () => void }) {
         </div>
       ) : null}
     </li>
-  );
-}
-
-/** Publishes a finished render to the connected channel; on success the tick shows up with the watch link. */
-function PublishToYouTube({ job, caption, onDone }: { job: Job; caption: Caption; onDone: () => void }) {
-  const { t } = useTranslation();
-  const { appConfig } = useEditor();
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState(caption.title);
-  const [description, setDescription] = useState(caption.text);
-  const [tags, setTags] = useState(caption.tags.map((tag) => tag.replace(/^#/, "")).join(", "));
-  const [privacy, setPrivacy] = useState<"unlisted" | "private" | "public">("unlisted");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-
-  if (!appConfig?.youtubeConnected)
-    return (
-      <Link className="publish-youtube" to="/settings">
-        {t("youtubeConnect")}
-      </Link>
-    );
-
-  const publish = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      await api.youtubeUpload({
-        jobId: job.id,
-        title: title.trim(),
-        description,
-        tags: tags
-          .split(/[\s,]+/)
-          .map((tag) => tag.replace(/^#/, "").trim())
-          .filter(Boolean)
-          .slice(0, 30),
-        privacyStatus: privacy,
-      });
-      setOpen(false);
-      onDone();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="publish-youtube">
-      <button type="button" className="btn btn-quiet" onClick={() => setOpen(!open)}>
-        {t("publishToYouTube")}
-      </button>
-      {open ? (
-        <div className="fields">
-          <label className="field">
-            <span className="field-label">{t("title")}</span>
-            <input dir="auto" maxLength={100} value={title} onChange={(e) => setTitle(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">{t("description")}</span>
-            <textarea dir="auto" rows={3} maxLength={5000} value={description} onChange={(e) => setDescription(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">{t("tags")}</span>
-            <input dir="auto" value={tags} onChange={(e) => setTags(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field-label">{t("privacy")}</span>
-            <span className="select">
-              <select value={privacy} onChange={(e) => setPrivacy(e.target.value as typeof privacy)}>
-                <option value="unlisted">{t("unlisted")}</option>
-                <option value="private">{t("private")}</option>
-                <option value="public">{t("public")}</option>
-              </select>
-            </span>
-          </label>
-          {error ? <p className="notice error">{error}</p> : null}
-          <div className="btn-row">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || !title.trim()}
-              onClick={() => void publish().catch((e: Error) => setError(e.message))}
-            >
-              {busy ? t("publishing") : t("publish")}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </div>
   );
 }

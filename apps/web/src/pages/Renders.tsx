@@ -7,6 +7,7 @@ import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
 import { ConfigSummary, useDifferences } from "../components/ConfigSummary";
 import { Icon } from "../components/Icon";
+import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
 
 const ACTIVE = new Set(["queued", "rendering"]);
@@ -75,6 +76,7 @@ export function Renders() {
             </div>
             <div className="list-actions">
               {j.outputUrl ? <DownloadLink config={j.config} url={j.outputUrl} /> : null}
+              {j.status === "done" && j.outputUrl ? <PublishToYouTube job={j} /> : null}
               {ACTIVE.has(j.status) ? (
                 <button type="button" className="btn btn-quiet" onClick={() => act(api.cancelJob(j.id))}>
                   {t("cancel")}
