@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { PLATFORMS, type Job, type PlatformId, type Upload } from "@autoayah/core";
 import { api } from "../api";
-import { downloadName, plainArabic, useCaption, videoCaption } from "../caption";
+import { downloadName, useCaption, videoCaption } from "../caption";
 import { useCatalog } from "../catalog";
 import { CaptionCopy } from "../components/Caption";
 import { Icon } from "../components/Icon";
@@ -12,7 +11,9 @@ import { NeedsDb } from "../components/NeedsDb";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
 import { UploadTicks } from "../components/UploadTicks";
-import { surahTitle, useSurahs } from "../surahs";
+import { VideoThumb } from "../components/VideoThumb";
+import { matchesQuery, useSearchTexts } from "../search";
+import { useSurahs } from "../surahs";
 
 type Row = { job: Job; uploads: Upload[] };
 type Filter = "all" | "none" | "missing";
@@ -41,7 +42,6 @@ function PublishedBody() {
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [playing, setPlaying] = useState<Job | null>(null);
   const [bulkPlatform, setBulkPlatform] = useState<PlatformId>("youtube");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string>();
@@ -60,22 +60,12 @@ function PublishedBody() {
     load();
   }, []);
 
-  /** Per-video search text: the caption (already localized) plus the surah name in both languages, tashkeel-stripped. */
-  const haystack = useMemo(() => {
-    const q = plainArabic(query).toLowerCase();
-    if (!q) return null;
-    const map = new Map<string, string>();
-    for (const row of items) {
-      const caption = videoCaption(row.job.config, surahs, catalog, i18n.language);
-      const english = surahs.find((s) => s.number === row.job.config.surah)?.englishName ?? "";
-      map.set(row.job.id, plainArabic(`${caption.title} ${surahTitle(surahs, row.job.config.surah, "ar")} ${english}`).toLowerCase());
-    }
-    return { q, map };
-  }, [query, items, surahs, catalog, i18n.language]);
+  const videos = useMemo(() => items.map((row) => row.job), [items]);
+  const searchText = useSearchTexts(query, videos);
 
   const shown = items
     .filter((row) => {
-      if (haystack && !haystack.map.get(row.job.id)?.includes(haystack.q)) return false;
+      if (searchText && !matchesQuery(query, searchText.get(row.job.id) ?? "")) return false;
       if (filter === "none") return row.uploads.length === 0;
       if (filter === "missing") return !row.uploads.some((upload) => upload.platform === platform);
       return true;
@@ -256,7 +246,7 @@ function PublishedBody() {
       {bulkError ? <p className="notice error" aria-live="polite">{bulkError}</p> : null}
       <ul className="list">
         {visible.map((row) => (
-          <PubRow key={row.job.id} row={row} selected={sel.has(row.job.id)} onToggle={toggleSel} onPlay={setPlaying} onDone={load} />
+          <PubRow key={row.job.id} row={row} selected={sel.has(row.job.id)} onToggle={toggleSel} onDone={load} />
         ))}
       </ul>
       {limit < shown.length ? (
@@ -282,50 +272,21 @@ function PublishedBody() {
           />
         )
       ) : null}
-      {playing ? <VideoSheet job={playing} onClose={() => setPlaying(null)} /> : null}
     </div>
   );
 }
 
-function PubRow({
-  row,
-  selected,
-  onToggle,
-  onPlay,
-  onDone,
-}: {
-  row: Row;
-  selected: boolean;
-  onToggle: (id: string) => void;
-  onPlay: (job: Job) => void;
-  onDone: () => void;
-}) {
+function PubRow({ row, selected, onToggle, onDone }: { row: Row; selected: boolean; onToggle: (id: string) => void; onDone: () => void }) {
   const { t } = useTranslation();
   const caption = useCaption(row.job.config);
   const [expanded, setExpanded] = useState(false);
   const url = row.job.outputUrl ?? "";
-  const media = /\.(mp4|webm|png)$/i.test(url);
-  const ratio = row.job.config.aspectRatio.replace(":", " / ");
   const when = new Date(row.job.finishedAt ?? row.job.createdAt).toLocaleDateString();
 
   return (
     <li className="pub-row">
       <input type="checkbox" className="pub-check" checked={selected} onChange={() => onToggle(row.job.id)} aria-label={caption.title} />
-      {media ? (
-        <button
-          type="button"
-          className="pub-thumb"
-          style={{ aspectRatio: ratio }}
-          aria-label={t("playVideo")}
-          onClick={() => onPlay(row.job)}
-        >
-          {/\.(mp4|webm)$/.test(url) ? <video src={`${url}#t=0.1`} preload="metadata" muted playsInline /> : null}
-          {url.endsWith(".png") ? <img src={url} alt="" loading="lazy" /> : null}
-          <Icon name="play" size={18} />
-        </button>
-      ) : (
-        <span className="pub-thumb pub-thumb-empty" style={{ aspectRatio: ratio }} aria-hidden="true" />
-      )}
+      <VideoThumb job={row.job} />
       <div className="pub-main">
         <SurahLabel
           config={row.job.config}
@@ -366,48 +327,5 @@ function PubRow({
         {/\.(mp4|webm)$/.test(url) ? <PublishToYouTube job={row.job} onDone={onDone} /> : null}
       </div>
     </li>
-  );
-}
-
-/** Click-to-play from a row thumbnail; Escape or a backdrop click closes it. */
-function VideoSheet({ job, onClose }: { job: Job; onClose: () => void }) {
-  const { t } = useTranslation();
-  const caption = useCaption(job.config);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return createPortal(
-    <div
-      className="sheet-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="sheet sheet-video" role="dialog" aria-modal="true" aria-label={caption.title}>
-        <div className="sheet-head">
-          <strong className="sheet-title" dir="auto">
-            {caption.title}
-          </strong>
-          <button type="button" className="icon-btn" aria-label={t("close")} onClick={onClose}>
-            <Icon name="close" size={18} />
-          </button>
-        </div>
-        {/\.(mp4|webm)$/.test(job.outputUrl ?? "") ? <video src={job.outputUrl ?? ""} controls autoPlay playsInline /> : null}
-        {job.outputUrl?.endsWith(".png") ? <img src={job.outputUrl} alt="" /> : null}
-        {job.outputUrl ? (
-          <div className="btn-row">
-            <a className="btn btn-quiet accent" href={job.outputUrl} download={downloadName(caption.title, job.outputUrl)}>
-              <Icon name="download" size={18} />
-              {t("download")}
-            </a>
-          </div>
-        ) : null}
-      </div>
-    </div>,
-    document.body,
   );
 }

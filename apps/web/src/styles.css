@@ -2494,20 +2494,15 @@ input[type="range"]::-moz-range-thumb {
   gap: 6px;
 }
 
-.chip {
-  display: inline-flex;
-  align-items: center;
+/* Platform chips share the base .chip with config chips; only what they add is set here. */
+.pub-chips .chip {
   gap: 4px;
   padding: 3px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
   font-size: 12.5px;
   font-weight: 500;
 }
 
-a.chip {
+.pub-chips a.chip {
   color: var(--turq);
   text-decoration: none;
 }
@@ -2585,4 +2580,35 @@ a.chip {
   .auto-main .editor {
     min-height: 78dvh;
   }
+}
+
+/* ---------- renders page ---------- */
+
+/* Renders still queued or running sit in a group above the history. */
+.pub-section h2 {
+  margin: 18px 0 2px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* After the narrow-screen rule for .pub-row, so the two-column group wins at every width. */
+.pub-row-active {
+  grid-template-areas: "main actions";
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@media (max-width: 720px) {
+  .pub-row-active {
+    grid-template-areas:
+      "main"
+      "actions";
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Deleting removes the files too, so the button asks first and holds the question for a few seconds. */
+.btn.danger.is-armed {
+  border-color: var(--tomato);
+  background: color-mix(in srgb, var(--tomato) 14%, transparent);
+  font-weight: 600;
 }

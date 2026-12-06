@@ -204,7 +204,18 @@ function TrackerBody() {
               </div>
             )}
           </div>
-          {unit && current ? <UnitPanel seriesId={current.id} targets={current.platforms} unit={unit} onRefresh={() => setTick((n) => n + 1)} onClose={() => setSelected(null)} /> : null}
+          {unit && current ? (
+            <UnitPanel
+              seriesId={current.id}
+              targets={current.platforms}
+              unit={unit}
+              // Units of one series render in order, so their place in the queue can be counted here.
+              queuePos={unit.status === "queued" ? units.filter((item) => item.status === "queued").findIndex((item) => item.key === unit.key) + 1 : undefined}
+              queuedCount={units.filter((item) => item.status === "queued").length}
+              onRefresh={() => setTick((n) => n + 1)}
+              onClose={() => setSelected(null)}
+            />
+          ) : null}
         </div>
       )}
     </div>
@@ -215,16 +226,22 @@ function UnitPanel({
   seriesId,
   targets,
   unit,
+  queuePos,
+  queuedCount,
   onRefresh,
   onClose,
 }: {
   seriesId: string;
   targets: string[];
   unit: SeriesUnitView;
+  /** Where a queued unit sits among this series' queued units, which render in order. */
+  queuePos?: number;
+  queuedCount: number;
   onRefresh: () => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { lang } = useEditor();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const config = unit.job?.config;
@@ -259,7 +276,10 @@ function UnitPanel({
       </div>
       {config ? <SurahLabel config={config} meta={<span className={`status s-${unit.status}`}>{t(`status_${unit.status}`)}</span>} /> : null}
       {unit.job?.outputUrl && /\.(mp4|webm)$/.test(unit.job.outputUrl) ? <video src={unit.job.outputUrl} controls playsInline /> : null}
-      {active ? (
+      {unit.status === "queued" && queuePos ? (
+        <p className="field-hint">{t("unitQueued", { pos: localDigits(queuePos, lang), n: localDigits(queuedCount, lang) })}</p>
+      ) : null}
+      {unit.status === "rendering" ? (
         <span className="progress">
           <span style={{ width: `${Math.round((unit.job?.progress ?? 0) * 100)}%` }} />
         </span>
