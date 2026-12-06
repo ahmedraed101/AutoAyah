@@ -7,7 +7,8 @@ import { localDigits, useSurahs, type Surah } from "./surahs";
 export type Caption = { title: string; tags: string[]; text: string };
 
 const TASHKEEL = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g;
-const plainArabic = (s: string) => s.replace(TASHKEEL, "").replace(/ٱ/g, "ا").replace(/\s+/g, " ").trim();
+/** Diacritics and normalizations stripped, so typing without tashkeel still matches. */
+export const plainArabic = (s: string) => s.replace(TASHKEEL, "").replace(/ٱ/g, "ا").replace(/\s+/g, " ").trim();
 const hashtag = (s: string) => `#${s.trim().replace(/[\s\-–·]+/g, "_").replace(/[^\p{L}\p{N}_]/gu, "")}`;
 
 /** Recitation styles are tagged in English even in Arabic names, e.g. "محمد صديق المنشاوي (Mujawwad)". */
