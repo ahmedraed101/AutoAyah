@@ -64,7 +64,9 @@ export async function connectTokens(client: GoogleClient, publicUrl: string, cod
     grant_type: "authorization_code",
   });
   if (!data.access_token) throw new Error("Google returned no access token");
-  const channel = await channelOf(data.access_token).catch(() => undefined);
+  // Half-connected tokens are worse than a failed connect: the upload would 403 later with no hint why.
+  const channel = await channelOf(data.access_token);
+  if (!channel) throw new Error("That Google account has no YouTube channel — connect again and pick a channel");
   return { refreshToken: data.refresh_token, accessToken: data.access_token, expiresAt: expiry(data.expires_in), channel };
 }
 
@@ -82,7 +84,10 @@ export async function accessToken(
     grant_type: "refresh_token",
   });
   if (!data.access_token) throw new Error("Google returned no access token");
-  const next: StoredTokens = { ...stored, accessToken: data.access_token, expiresAt: expiry(data.expires_in) };
+  // Renamed channels stay current: the title is re-read whenever the access token is refreshed. A failed
+  // lookup only keeps the last known title — an upload should not die over the label.
+  const channel = await channelOf(data.access_token).catch(() => stored.channel);
+  const next: StoredTokens = { ...stored, accessToken: data.access_token, expiresAt: expiry(data.expires_in), channel };
   return { token: data.access_token, stored: next };
 }
 
