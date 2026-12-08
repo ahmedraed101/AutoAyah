@@ -566,6 +566,91 @@ app.get("/api/youtube/progress", (_req, res) => {
   if (env.storageMode !== "db") return void res.json({ uploads: {} });
   res.json({ uploads: Object.fromEntries(youtubeUploads) });
 });
+
+/** YouTube's published unit costs; uploads dominate, thumbnails are cheap. The daily quota is 10,000 units. */
+const YT_UPLOAD_UNITS = 1600;
+const YT_THUMBNAIL_UNITS = 50;
+const YT_DAILY_UNITS = 10_000;
+const YT_USAGE_KEY = "youtube_usage";
+
+const PT_DAY = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Los_Angeles",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/**
+ * Google's quota day ends at midnight US Pacific. The app's own meter follows the same boundary, so "today"
+ * here means the same day as the console quota page, whatever timezone the server runs in.
+ */
+function ptDayKey(at: number): string {
+  return PT_DAY.format(new Date(at));
+}
+
+/** The next PT midnight after `at`, to the second — found by walking the day boundary and bisecting it. */
+function nextPtMidnight(at: number): number {
+  const day = ptDayKey(at);
+  let before = at;
+  let after = at + 30 * 60_000;
+  while (ptDayKey(after) === day) {
+    before = after;
+    after += 30 * 60_000;
+  }
+  while (after - before > 1000) {
+    const mid = Math.floor((before + after) / 2);
+    if (ptDayKey(mid) === day) before = mid;
+    else after = mid;
+  }
+  return after;
+}
+
+type YtUsageEntry = {
+  /** Epoch ms of the call. */
+  at: number;
+  kind: "upload" | "thumbnail" | "refused";
+  units: number;
+  jobId?: string;
+};
+
+/** The last two days of calls, enough for the rolling 24h view and the current PT day. */
+function ytUsage(): YtUsageEntry[] {
+  const cutoff = Date.now() - 48 * 60 * 60_000;
+  return (store.getJson<YtUsageEntry[]>(YT_USAGE_KEY) ?? []).filter((e) => Number.isFinite(e.at) && e.at > cutoff);
+}
+
+function logYtUsage(entry: Omit<YtUsageEntry, "at">) {
+  try {
+    store.setJson(YT_USAGE_KEY, [...ytUsage(), { ...entry, at: Date.now() }]);
+  } catch (e) {
+    // Bookkeeping must never break a publish.
+    console.warn("[youtube] usage not recorded", e);
+  }
+}
+
+/**
+ * What the app itself has spent of today's YouTube quota, and the last refusal the channel gave. It cannot
+ * know uploads made elsewhere or the channel's unpublished upload cap, so this is a self-tracked estimate.
+ */
+app.get("/api/youtube/quota", (_req, res) => {
+  if (env.storageMode !== "db") return void res.json({ enabled: false });
+  const now = Date.now();
+  const day = ptDayKey(now);
+  const entries = ytUsage();
+  const today = entries.filter((e) => e.kind !== "refused" && ptDayKey(e.at) === day);
+  const last24h = entries.filter((e) => now - e.at <= 24 * 60 * 60_000);
+  const used = today.reduce((sum, e) => sum + e.units, 0);
+  const refusal = last24h.filter((e) => e.kind === "refused").pop();
+  res.json({
+    enabled: true,
+    todayUnits: used,
+    todayUploads: today.filter((e) => e.kind === "upload").length,
+    uploadsLeft: Math.max(0, Math.floor((YT_DAILY_UNITS - used) / YT_UPLOAD_UNITS)),
+    last24hUploads: last24h.filter((e) => e.kind === "upload").length,
+    resetsAt: new Date(Math.floor(nextPtMidnight(now) / 1000) * 1000).toISOString(),
+    limitHitAt: refusal ? new Date(refusal.at).toISOString() : undefined,
+  });
+});
 /**
  * Where the thumbnail should come from: the first ayah on screen, fully faded in. A video with a recited
  * or written Basmalah opens with that slide instead, and every slide after the first takes a few frames to
@@ -648,6 +733,7 @@ app.post(
     const { token, stored: refreshed } = await accessToken(client, stored);
     store.setJson("google_tokens", refreshed);
     const at = body.at ?? (await thumbnailAt(found.job.config));
+    logYtUsage({ kind: "thumbnail", units: YT_THUMBNAIL_UNITS, jobId: body.jobId });
     const result = await applyThumbnail(token, videoId, found.file, at);
     if (!result.ok) throw new Error(result.error ?? "YouTube refused the thumbnail");
     res.json({ ok: true, videoId, at, thumbnail: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` });
@@ -688,6 +774,7 @@ app.post(
     // The upload lasts as long as the video takes to send, so answer now and let the sheet follow the
     // progress map. A reload, a sleeping laptop or a dropped socket no longer interrupts the upload.
     res.status(202).json({ started: true, jobId: body.jobId });
+    logYtUsage({ kind: "upload", units: YT_UPLOAD_UNITS, jobId: body.jobId });
 
     void (async () => {
       try {
@@ -702,6 +789,7 @@ app.post(
         // A refusal (channel not verified for custom thumbnails, quota, bad image) keeps the video up and is
         // reported with YouTube's own wording instead of disappearing.
         const at = body.thumbnailAt ?? (await thumbnailAt(job.config));
+        logYtUsage({ kind: "thumbnail", units: YT_THUMBNAIL_UNITS, jobId: body.jobId });
         const result = await applyThumbnail(token, video.id, file, at).catch((e: Error) => ({
           ok: false,
           error: e.message,
@@ -713,6 +801,10 @@ app.post(
       } catch (e) {
         entry.done = true;
         entry.error = errorMessage(e);
+        // Remember the channel's cap so the next publish sheet can warn instead of failing blind.
+        if (/uploadLimitExceeded|quotaExceeded/i.test(entry.error)) {
+          logYtUsage({ kind: "refused", units: 0, jobId: body.jobId });
+        }
         console.error("YouTube upload", body.jobId, e);
       }
     })();

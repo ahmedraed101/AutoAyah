@@ -62,6 +62,7 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
   const [fixing, setFixing] = useState(false);
   const [fixed, setFixed] = useState(false);
   const [fixError, setFixError] = useState<string>();
+  const [quota, setQuota] = useState<Awaited<ReturnType<typeof api.youtubeQuota>>>();
   const announced = useRef(false);
   const uploading = Boolean(upload && !upload.done);
   /** The video is on the channel: from this session's upload, or from the row's own published link. */
@@ -117,6 +118,21 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
       live = false;
     };
   }, [open, job.id]);
+
+  // How much of today's YouTube quota this server has spent, so the sheet can say what still fits.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void api
+      .youtubeQuota()
+      .then((q) => {
+        if (live) setQuota(q);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [open]);
 
   if (!appConfig?.youtubeConnected)
     return (
@@ -329,6 +345,20 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
                             </select>
                           </span>
                         </label>
+                        {quota?.enabled ? (
+                          <p className={`notice${quota.uploadsLeft <= 1 ? " warn" : ""}`} aria-live="polite">
+                            {t("quotaToday", {
+                              uploads: quota.todayUploads,
+                              left: quota.uploadsLeft,
+                              time: new Date(quota.resetsAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }),
+                            })}
+                          </p>
+                        ) : null}
+                        {quota?.enabled && quota.limitHitAt ? (
+                          <p className="notice warn" aria-live="polite">
+                            {t("uploadLimitHint")}
+                          </p>
+                        ) : null}
                         <div className="btn-row">
                           <button type="button" className="btn btn-primary" disabled={!draft.title.trim()} onClick={publish}>
                             {t("publish")}

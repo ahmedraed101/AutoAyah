@@ -165,6 +165,17 @@ export const api = {
         { progress: number; done: boolean; url?: string; error?: string; thumbnail?: boolean; thumbnailError?: string; thumbnailAt?: number }
       >;
     }>("/api/youtube/progress"),
+  /** This server's own estimate of today's YouTube quota spend (10,000 units/day; 1,600 per upload). */
+  youtubeQuota: () =>
+    json<{
+      enabled: boolean;
+      todayUnits: number;
+      todayUploads: number;
+      uploadsLeft: number;
+      last24hUploads: number;
+      resetsAt: string;
+      limitHitAt?: string;
+    }>("/api/youtube/quota"),
   storage: () => json<StorageInfo>("/api/storage"),
   clearRenders: () => json<{ removed: number }>("/api/jobs/clear", { method: "POST", body: JSON.stringify({}) }),
   clearProjects: () => json<{ removed: number }>("/api/projects/clear", { method: "POST", body: JSON.stringify({}) }),

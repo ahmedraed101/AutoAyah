@@ -275,6 +275,16 @@ export function Settings() {
               )}
             </div>
             <p className="field-hint">{t("youtubeChannelHint")}</p>
+            <p className="field-hint">
+              <a
+                href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas"
+                target="_blank"
+                rel="noreferrer"
+                dir="ltr"
+              >
+                {t("openCloudQuota")}
+              </a>
+            </p>
             {ytMsg ? <p className="notice error">{ytMsg}</p> : null}
           </>
         )}

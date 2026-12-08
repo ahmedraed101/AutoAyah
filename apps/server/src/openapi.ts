@@ -235,6 +235,18 @@ export function openApiSpec(publicUrl: string) {
       "/api/youtube/progress": {
         get: { summary: "Upload progress per job for the browser: progress, done, watch link or error", responses: { "200": { description: "{ uploads: { [jobId]: { progress, done, url?, error? } } }" } } },
       },
+      "/api/youtube/quota": {
+        get: {
+          summary:
+            "What this app has spent of today's YouTube quota (10,000 units; 1,600 per upload), with the next Pacific-midnight reset and the last channel refusal",
+          responses: {
+            "200": {
+              description:
+                "{ enabled, todayUnits, todayUploads, uploadsLeft, last24hUploads, resetsAt, limitHitAt? } — self-tracked from this server, so uploads made elsewhere are not counted",
+            },
+          },
+        },
+      },
       "/api/storage": {
         get: { summary: "Counts and disk sizes of finished renders, saved projects, series and the content cache", responses: { "200": { description: "{ renders, renderBytes, projects, series, cacheEntries, cacheBytes }" } } },
       },
