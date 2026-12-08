@@ -681,38 +681,41 @@ app.post(
     if (!job || !file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
     const entry: YoutubeUploadProgress = { progress: 0, done: false };
     youtubeUploads.set(body.jobId, entry);
-    try {
-      const { token, stored: refreshed } = await accessToken(client, stored);
-      store.setJson("google_tokens", refreshed);
-      const video = await uploadVideo(token, await readFile(file), body, (fraction) => {
-        entry.progress = fraction;
-      });
-      // The thumbnail is a frame of the finished video — the one the sheet previewed, or the first ayah.
-      // A refusal (channel not verified for custom thumbnails, quota, bad image) keeps the video up and is
-      // reported with YouTube's own wording instead of disappearing.
-      const at = body.thumbnailAt ?? (await thumbnailAt(job.config));
-      entry.thumbnailAt = at;
-      const result = await applyThumbnail(token, video.id, file, at).catch((e: Error) => ({
-        ok: false,
-        error: e.message,
-      }));
-      entry.thumbnail = result.ok;
-      entry.thumbnailError = result.ok ? undefined : result.error;
-      entry.done = true;
-      entry.url = video.url;
-      // The tick is the point: the video shows up as published, with its real watch link.
-      res.json({
-        ...seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url }),
-        videoId: video.id,
-        thumbnail: result.ok,
-        thumbnailError: entry.thumbnailError,
-        thumbnailAt: at,
-      });
-    } catch (e) {
-      entry.done = true;
-      entry.error = (e as Error).message;
-      throw e;
-    }
+    // A token refresh is quick and its failure is the caller's to fix; the upload itself is not.
+    const { token, stored: refreshed } = await accessToken(client, stored);
+    store.setJson("google_tokens", refreshed);
+
+    // The upload lasts as long as the video takes to send, so answer now and let the sheet follow the
+    // progress map. A reload, a sleeping laptop or a dropped socket no longer interrupts the upload.
+    res.status(202).json({ started: true, jobId: body.jobId });
+
+    void (async () => {
+      try {
+        const video = await uploadVideo(token, await readFile(file), body, (fraction) => {
+          entry.progress = fraction;
+        });
+        // The video is up from this point. Record the tick and the link before anything that could still fail
+        // (the thumbnail), so a later error can never make a published video look unpublished.
+        seriesService.setUpload({ jobId: body.jobId, platform: "youtube", url: video.url });
+        entry.url = video.url;
+        // The thumbnail is a frame of the finished video — the one the sheet previewed, or the first ayah.
+        // A refusal (channel not verified for custom thumbnails, quota, bad image) keeps the video up and is
+        // reported with YouTube's own wording instead of disappearing.
+        const at = body.thumbnailAt ?? (await thumbnailAt(job.config));
+        const result = await applyThumbnail(token, video.id, file, at).catch((e: Error) => ({
+          ok: false,
+          error: e.message,
+        }));
+        entry.thumbnailAt = at;
+        entry.thumbnail = result.ok;
+        entry.thumbnailError = result.ok ? undefined : result.error;
+        entry.done = true;
+      } catch (e) {
+        entry.done = true;
+        entry.error = errorMessage(e);
+        console.error("YouTube upload", body.jobId, e);
+      }
+    })();
   }),
 );
 

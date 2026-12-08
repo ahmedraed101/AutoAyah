@@ -140,6 +140,7 @@ export const api = {
   clearUpload: (jobId: string, platform: PlatformId) => json<{ ok: boolean }>(`/api/uploads/${jobId}/${platform}`, { method: "DELETE" }),
   published: () => json<{ items: { job: Job; uploads: Upload[] }[] }>("/api/published"),
   youtubeDisconnect: () => json<{ ok: boolean }>("/api/youtube/token", { method: "DELETE" }),
+  /** Starts the upload and answers at once; the outcome arrives through `youtubeProgress`. */
   youtubeUpload: (body: {
     jobId: string;
     title: string;
@@ -148,7 +149,7 @@ export const api = {
     privacyStatus: "private" | "unlisted" | "public";
     thumbnailAt?: number;
   }) =>
-    json<Upload & { videoId: string; thumbnail: boolean; thumbnailError?: string; thumbnailAt: number }>("/api/youtube/upload", {
+    json<{ started: boolean; jobId: string }>("/api/youtube/upload", {
       method: "POST",
       body: JSON.stringify(body),
     }),

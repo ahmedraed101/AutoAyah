@@ -188,7 +188,10 @@ export function openApiSpec(publicUrl: string) {
             },
           },
           responses: {
-            "200": { description: "Upload with the watch link; thumbnail is false when YouTube refused the image, and thumbnailError says why" },
+            "202": {
+              description:
+                "Starts the upload and answers at once with { started } — follow /api/youtube/progress for the watch link, the thumbnail outcome (thumbnail false + thumbnailError) or the error",
+            },
           },
         },
       },

@@ -111,10 +111,49 @@ export type UploadMeta = {
   privacyStatus: "private" | "unlisted" | "public";
 };
 
+/** Big enough to keep request overhead low, small enough that one stalled socket does not cost a whole video. */
+const CHUNK_BYTES = 4 * 1024 * 1024;
+/** A chunk that has said nothing for this long is a dead socket. Google can be asked where it got to. */
+const CHUNK_TIMEOUT_MS = 3 * 60_000;
+/** A long upload over a home line may lose its socket a few times; each one resumes where Google stopped. */
+const MAX_STALLS = 10;
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
- * Resumable upload: open a session with the video's metadata, then send the file in ~8 MB chunks so a slow
- * connection never sits inside one request (and a dropped one could resume from the last acknowledged byte).
- * Google answers each chunk with the bytes it has committed, which is the upload's real progress.
+ * Asks a resumable session how many bytes it holds. `308` answers with a Range header; `200`/`201` means
+ * the video finished while the socket was down, and the body is the video resource.
+ */
+async function sessionState(location: string, total: number): Promise<{ at: number; video?: { id?: string } }> {
+  const res = await fetch(location, {
+    method: "PUT",
+    headers: { "Content-Length": "0", "Content-Range": `bytes */${total}` },
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (res.status === 200 || res.status === 201) {
+    return { at: total, video: (await res.json().catch(() => ({}))) as { id?: string } };
+  }
+  if (res.status !== 308) throw new Error(await apiError("YouTube upload", res));
+  const last = Number(/bytes=0-(\d+)/.exec(res.headers.get("range") ?? "")?.[1]);
+  return { at: Number.isFinite(last) ? last + 1 : 0 };
+}
+
+/** The session probe is the only way back from a dropped connection; give a flaky line time to return. */
+async function resumePoint(location: string, total: number) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await sessionState(location, total);
+    } catch (e) {
+      if (attempt >= 4) throw e;
+      await wait(5_000 * (attempt + 1));
+    }
+  }
+}
+
+/**
+ * Resumable upload: open a session with the video's metadata, then send the file in chunks. Google answers
+ * each chunk with the bytes it has committed, which is the upload's real progress. A chunk that dies is not
+ * a failed upload — the session still holds everything Google acknowledged, so the next request resumes there.
  */
 export async function uploadVideo(
   token: string,
@@ -146,15 +185,34 @@ export async function uploadVideo(
   if (!location) throw new Error("YouTube returned no upload session");
   onProgress?.(0);
 
-  const chunk = 8 * 1024 * 1024;
-  for (let start = 0; start < file.length; start += chunk) {
+  const chunk = CHUNK_BYTES;
+  let start = 0;
+  let stalls = 0;
+  while (start < file.length) {
     const end = Math.min(start + chunk, file.length) - 1;
-    const res = await fetch(location, {
-      method: "PUT",
-      headers: { "Content-Type": "video/mp4", "Content-Range": `bytes ${start}-${end}/${file.length}` },
-      body: file.subarray(start, end + 1),
-      signal: AbortSignal.timeout(15 * 60_000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(location, {
+        method: "PUT",
+        headers: { "Content-Type": "video/mp4", "Content-Range": `bytes ${start}-${end}/${file.length}` },
+        body: file.subarray(start, end + 1),
+        signal: AbortSignal.timeout(CHUNK_TIMEOUT_MS),
+      });
+    } catch (e) {
+      if (stalls++ >= MAX_STALLS) {
+        const why = (e as Error).name === "TimeoutError" ? "the connection to Google stopped responding" : (e as Error).message;
+        throw new Error(`YouTube upload stopped at ${Math.round((start / file.length) * 100)}% (${why}); nothing was published`);
+      }
+      const state = await resumePoint(location, file.length);
+      if (state.video?.id) {
+        onProgress?.(1);
+        return { id: state.video.id, url: `https://youtu.be/${state.video.id}` };
+      }
+      if (state.at > start) stalls = 0;
+      start = Math.max(start, state.at);
+      onProgress?.(start / file.length);
+      continue;
+    }
     // 308 = "keep going"; 200/201 carries the finished video.
     if (res.status === 200 || res.status === 201) {
       const video = (await res.json().catch(() => ({}))) as { id?: string };
@@ -166,6 +224,8 @@ export async function uploadVideo(
       // "Range: bytes=0-N" is how much of the file YouTube has safely stored so far.
       const stored = Number(/bytes=0-(\d+)/.exec(res.headers.get("range") ?? "")?.[1] ?? end);
       onProgress?.((stored + 1) / file.length);
+      start = stored + 1;
+      stalls = 0;
       continue;
     }
     throw new Error(await apiError("YouTube upload", res));

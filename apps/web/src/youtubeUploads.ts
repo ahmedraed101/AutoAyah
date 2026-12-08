@@ -19,6 +19,8 @@ export type YoutubeUploadState = {
  * from the server's own progress map.
  */
 const states = new Map<string, YoutubeUploadState>();
+/** Consecutive polls in which a local upload was absent from the server's map — a restart loses the job. */
+const missing = new Map<string, number>();
 const listeners = new Set<() => void>();
 let version = 0;
 let poller: ReturnType<typeof setInterval> | undefined;
@@ -48,8 +50,24 @@ const merge = (id: string, state: YoutubeUploadState) => {
 };
 
 const watch = (uploads: Record<string, YoutubeUploadState>) => {
-  for (const [id, state] of Object.entries(uploads)) merge(id, state);
-  if (Object.values(uploads).some((state) => !state.done)) {
+  for (const [id, state] of Object.entries(uploads)) {
+    missing.delete(id);
+    merge(id, state);
+  }
+  // A job the server has never heard of (or lost to a restart) would otherwise poll forever.
+  for (const [id, state] of states) {
+    if (state.done) continue;
+    const count = (missing.get(id) ?? 0) + 1;
+    missing.set(id, count);
+    if (count >= 15) {
+      missing.delete(id);
+      merge(id, { progress: 0, done: true, error: "The server restarted before this upload finished — publish again." });
+    }
+  }
+  // A just-started upload may not be in the server's map on the very first poll; keep asking until either
+  // the server or the local state says it is finished.
+  const running = Object.values(uploads).some((state) => !state.done) || [...states.values()].some((state) => !state.done);
+  if (running) {
     if (!poller) poller = setInterval(poll, 1000);
   } else if (poller) {
     clearInterval(poller);
@@ -92,19 +110,13 @@ export function startUpload(
   states.set(jobId, { progress: 0, done: false });
   emit();
   if (!poller) poller = setInterval(poll, 1000);
-  void api
-    .youtubeUpload({ jobId, ...body })
-    .then((upload) =>
-      merge(jobId, {
-        progress: 1,
-        done: true,
-        url: upload.url ?? undefined,
-        thumbnail: upload.thumbnail,
-        thumbnailError: upload.thumbnailError,
-        thumbnailAt: upload.thumbnailAt,
-      }),
-    )
-    .catch((e: Error) => merge(jobId, { progress: 0, done: true, error: e.message }));
+  // The request only starts the work; the upload's outcome arrives through the progress map. If the request
+  // itself dies (a reload, a sleeping laptop, a proxy cutting the connection) the server may still be
+  // uploading, so only a job the server has never heard of is a real failure.
+  void api.youtubeUpload({ jobId, ...body }).catch(async (e: Error) => {
+    const res = await api.youtubeProgress().catch(() => undefined);
+    if (!res?.uploads?.[jobId]) merge(jobId, { progress: 0, done: true, error: e.message });
+  });
 }
 
 /** Records that a published video's thumbnail was re-applied, so the row stops warning about it. */
