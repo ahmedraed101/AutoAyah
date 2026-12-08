@@ -725,6 +725,11 @@ input[type="number"] {
   background: color-mix(in srgb, var(--saffron) 13%, transparent);
 }
 
+.notice.ok {
+  color: color-mix(in srgb, var(--turq) 70%, var(--text));
+  background: var(--turq-soft);
+}
+
 .inspector {
   flex: 1;
   min-height: 0;

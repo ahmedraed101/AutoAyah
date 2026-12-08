@@ -67,6 +67,18 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
   /** The video is on the channel: from this session's upload, or from the row's own published link. */
   const link = upload?.url ?? youtubeUrl;
   const thumbnailError = upload?.thumbnailError;
+  /** YouTube's raw error text is for developers; whoever is publishing needs what to do next. */
+  const humanUploadError = (raw?: string) => {
+    if (!raw) return undefined;
+    if (raw.includes("uploadLimitExceeded") || raw.includes("quotaExceeded")) return t("uploadLimitHint");
+    return raw;
+  };
+  const humanThumbError = (raw?: string) => {
+    if (!raw) return undefined;
+    if (raw.includes("videoNotFound")) return t("thumbnailStillProcessing");
+    if (raw.includes("authError")) return t("thumbnailReconnect");
+    return raw;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -237,14 +249,17 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
                   <div className="fields">
                     {link ? (
                       <>
+                        <p className="notice ok" aria-live="polite">
+                          {t("publishedVideoOk")}
+                        </p>
                         {thumbnailError ? (
-                          <p className="notice error" aria-live="polite">
-                            {thumbnailError}
+                          <p className="notice warn" aria-live="polite">
+                            {humanThumbError(thumbnailError)}
                           </p>
                         ) : null}
                         {fixError ? (
                           <p className="notice error" aria-live="polite">
-                            {fixError}
+                            {humanThumbError(fixError)}
                           </p>
                         ) : null}
                         {fixed ? (
@@ -269,7 +284,7 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
                         </p>
                         {upload?.error ? (
                           <p className="notice error" aria-live="polite">
-                            {upload.error}
+                            {humanUploadError(upload.error)}
                           </p>
                         ) : null}
                         <label className="field">
@@ -332,17 +347,6 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
           )
       : null;
 
-  // A video that is up but whose thumbnail YouTube refused: the button says so instead of pretending.
-  if (link && thumbnailError)
-    return (
-      <>
-        <button type="button" className="btn btn-quiet danger" onClick={start}>
-          {t("publishedNoThumb")}
-        </button>
-        {sheet}
-      </>
-    );
-
   if (link)
     return (
       <>
@@ -350,7 +354,13 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
           <Icon name="check" size={18} />
           {t("publishedShort")}
         </a>
-        <button type="button" className="btn btn-quiet" onClick={start} title={t("fixThumbnail")} aria-label={t("fixThumbnail")}>
+        <button
+          type="button"
+          className={`btn btn-quiet${thumbnailError ? " danger" : ""}`}
+          onClick={start}
+          title={t("fixThumbnail")}
+          aria-label={t("fixThumbnail")}
+        >
           <Icon name="upload" size={18} />
         </button>
         {sheet}
@@ -359,7 +369,12 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
 
   return (
     <>
-      <button type="button" className={`btn btn-quiet${upload?.error ? " danger" : ""}`} onClick={start}>
+      <button
+        type="button"
+        className={`btn btn-quiet${upload?.error ? " danger" : ""}`}
+        onClick={start}
+        title={upload?.error ? humanUploadError(upload.error) : undefined}
+      >
         {upload?.error ? t("publishFailed") : t("publishToYouTube")}
       </button>
       {sheet}
