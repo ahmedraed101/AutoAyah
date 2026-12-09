@@ -55,6 +55,7 @@ const en = {
   basmalaWritten: "Written opening",
   basmalaRecited: "Recited opening",
   basmalaSoundOnly: "Sound only",
+  basmalaHint: "Applies at the video's start and at every new surah the range enters — never at At-Tawbah (9).",
   youtube: "YouTube",
   youtubeIntro:
     "Publish finished videos straight to your channel. Create an OAuth client in Google Cloud with the YouTube Data API v3 enabled, save its ID and secret here, then connect.",
@@ -482,6 +483,7 @@ const ar: Dict = {
   basmalaWritten: "افتتاحية مكتوبة",
   basmalaRecited: "افتتاحية مقروءة",
   basmalaSoundOnly: "الصوت فقط",
+  basmalaHint: "يُطبَّق في بداية الفيديو وعند كل سورة جديدة يدخلها المقطع — ولا يُطبَّق عند سورة التوبة (٩).",
   youtube: "يوتيوب",
   youtubeIntro:
     "انشر الفيديوهات الجاهزة مباشرة إلى قناتك. أنشئ عميل OAuth في Google Cloud مع تفعيل YouTube Data API v3، احفظ المعرّف والسر هنا، ثم اربط حسابك.",

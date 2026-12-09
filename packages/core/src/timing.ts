@@ -25,8 +25,6 @@ export type Timeline = {
   height: number;
   fps: number;
   warnings: string[];
-  /** Sound-only Basmalah: its audio plays at frame 0, delaying the first ayah's recitation by its seconds. */
-  basmalaLead?: { audioUrl: string; seconds: number };
 };
 
 /** Pause added after each ayah when every ayah is its own file (those files already end in ~0.5 s of the reciter's own pause). */
@@ -128,9 +126,11 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
     }
   }
 
-  // The sound-only Basmalah plays while the first ayah is already on screen, so it extends that slide alone.
-  const lead = clip.basmalaLead;
-  if (lead?.seconds && hold.length) hold[0]! += lead.seconds;
+  // A sound-only Basmalah plays while its ayah is already on screen, so it extends that slide alone —
+  // for the video's opening and for every later surah the range enters.
+  ayat.forEach((ayah, i) => {
+    if (ayah.basmalaLead?.seconds) hold[i]! += ayah.basmalaLead.seconds;
+  });
 
   const pageChars = isMushafMode(config.mode) ? MUSHAF_TAFSIR_PAGE_CHARS : (TAFSIR_PAGE_CHARS[config.aspectRatio as AspectRatio] ?? 240);
   const pageBudget = tafsirPageChars(pageChars, config.style.tafsirFontSize ?? TAFSIR_BASE_SIZE);
@@ -183,7 +183,6 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
     height: aspect.height,
     fps: FPS,
     warnings,
-    ...(lead ? { basmalaLead: lead } : {}),
   };
 }
 

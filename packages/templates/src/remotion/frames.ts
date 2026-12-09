@@ -180,20 +180,21 @@ const CONTIGUOUS_MS = 5;
 /**
  * Playback clips for the recitation. Back-to-back ayat cut from one surah recording play as a single clip,
  * so the room tone never breaks between them; a held slide ends its clip where its audio ends. A sound-only
- * Basmalah plays at frame 0, and the first ayah's clip waits for it to finish.
+ * Basmalah plays while its ayah is on screen, and that ayah's clip waits for it to finish.
  */
-export function audioClips(timeline: Pick<Timeline, "slides" | "fps" | "basmalaLead">): AudioClip[] {
+export function audioClips(timeline: Pick<Timeline, "slides" | "fps">): AudioClip[] {
   const { fps } = timeline;
-  const lead = timeline.basmalaLead;
-  const leadFrames = lead?.seconds ? Math.max(1, Math.round(lead.seconds * fps)) : 0;
   const clips: AudioClip[] = [];
-  if (lead?.audioUrl) {
-    clips.push({ src: lead.audioUrl, fromFrame: 0, durationInFrames: leadFrames, trimBeforeMs: 0, audioSeconds: lead.seconds });
-  }
   let open: { clip: AudioClip; endMs: number } | null = null;
-  timeline.slides.forEach((s, i) => {
-    const { run, audioUrl, audioSeconds } = s.ayah;
-    const at = s.startFrame + (i === 0 ? leadFrames : 0);
+  timeline.slides.forEach((s) => {
+    const { run, audioUrl, audioSeconds, basmalaLead } = s.ayah;
+    // A Basmalah lead plays while this ayah is already on screen; its own recitation starts after it.
+    const leadFrames = basmalaLead?.seconds ? Math.max(1, Math.round(basmalaLead.seconds * fps)) : 0;
+    if (basmalaLead?.audioUrl) {
+      clips.push({ src: basmalaLead.audioUrl, fromFrame: s.startFrame, durationInFrames: leadFrames, trimBeforeMs: 0, audioSeconds: basmalaLead.seconds });
+    }
+    if (leadFrames) open = null;
+    const at = s.startFrame + leadFrames;
     if (!audioUrl) {
       open = null;
       return;

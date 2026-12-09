@@ -508,10 +508,8 @@ export function createResolver(opts: ResolveOptions): Resolver {
     return intro;
   }
 
-  /** The sound-only Basmalah: no slide of its own — it plays at the start while the first ayah is already on screen. */
-  async function basmalaLeadOf(config: ClipRequest): Promise<{ audioUrl: string; seconds: number } | undefined> {
-    // Same openings as the intro: Al-Fatiha 1:1 already is the Basmalah, and At-Tawba opens without one.
-    if (config.from === 1 && (config.surah === 1 || config.surah === 9)) return undefined;
+  /** The reciter's own Basmalah (Al-Fatiha 1:1), fetched rather than typed in; absent when his file is unavailable. */
+  async function basmalaAudio(config: ClipRequest): Promise<{ audioUrl: string; seconds: number } | undefined> {
     const raw = (await getEditions(1, [QURAN_EDITION])).get(QURAN_EDITION)?.ayahs.find((a) => a.n === 1)?.text;
     const words = splitWords(raw?.replace(/^\uFEFF/, "") ?? "");
     if (!words.length) return undefined;
@@ -519,9 +517,15 @@ export function createResolver(opts: ResolveOptions): Resolver {
     try {
       return { audioUrl: localAudioPath(config.reciter, 1, 1), seconds: (await getAudio(config.reciter, 1, 1)).seconds };
     } catch {
-      /* a sound-only opening without sound would be nothing at all */
+      /* a sound-only Basmalah without sound would be nothing at all */
       return undefined;
     }
+  }
+
+  /** The sound-only Basmalah of the video's opening: Al-Fatiha 1:1 already is the Basmalah, and At-Tawba opens without one. */
+  async function basmalaLeadOf(config: ClipRequest): Promise<{ audioUrl: string; seconds: number } | undefined> {
+    if (config.from === 1 && (config.surah === 1 || config.surah === 9)) return undefined;
+    return basmalaAudio(config);
   }
 
   async function getMushafImage(
@@ -841,6 +845,20 @@ export function createResolver(opts: ResolveOptions): Resolver {
             page: a.page,
           };
         });
+        // A later surah opens with the reciter's Basmalah too — voice-only, over its first ayah, which is
+        // already on screen. Al-Fatiha 1:1 already is the Basmalah; At-Tawba never opens with one.
+        if (seg.surah !== config.surah && seg.from === 1 && (config.basmala === "soundOnly" || config.basmala === "recited")) {
+          const first = ayat[0];
+          const crossing = seg.surah === 1 || seg.surah === 9 ? undefined : await basmalaAudio(config);
+          if (first && crossing) {
+            first.basmalaLead = crossing;
+            first.basmala = undefined;
+            if (crossing.seconds && first.wordTimings?.length) {
+              const ms = crossing.seconds * 1000;
+              first.wordTimings = first.wordTimings.map((t) => ({ ...t, startMs: t.startMs + ms, endMs: t.endMs + ms }));
+            }
+          }
+        }
         parts.push({ editions, ayat });
       }
       const ayat = parts.flatMap((p) => p.ayat);
@@ -852,10 +870,13 @@ export function createResolver(opts: ResolveOptions): Resolver {
         if (first?.basmala) first.basmala = undefined;
         if (opening) {
           ayat.unshift(opening);
-        } else if (lead && first?.wordTimings?.length) {
+        } else if (lead && first) {
           // Sound-only: the first ayah is on screen from the start; its words light up once its recitation begins.
-          const ms = lead.seconds * 1000;
-          first.wordTimings = first.wordTimings.map((t) => ({ ...t, startMs: t.startMs + ms, endMs: t.endMs + ms }));
+          first.basmalaLead = lead;
+          if (lead.seconds && first.wordTimings?.length) {
+            const ms = lead.seconds * 1000;
+            first.wordTimings = first.wordTimings.map((t) => ({ ...t, startMs: t.startMs + ms, endMs: t.endMs + ms }));
+          }
         }
       }
       if (wantTimings && !config.draft && !ayat.some((a) => a.wordTimings?.length)) {
@@ -899,7 +920,6 @@ export function createResolver(opts: ResolveOptions): Resolver {
         tafsirName: titleOf(config.tafsir, tafsirCatalog),
         translationName: titleOf(config.translation, translationCatalog),
         basmala,
-        ...(lead ? { basmalaLead: lead } : {}),
         surahNames: Object.fromEntries(segments.map((s) => [String(s.surah), surahs.find((x) => x.number === s.surah)?.name ?? ""])),
         ayat,
         mushafPages,

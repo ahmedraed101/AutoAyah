@@ -231,6 +231,8 @@ export const ResolvedAyahSchema = z.object({
   basmala: z.string().optional(),
   /** The opening-Basmalah slide itself: text is the Basmalah, number 0, no cards and no page. */
   basmalaIntro: z.boolean().optional(),
+  /** Sound-only Basmalah: plays while this ayah is already on screen, before its recitation starts. */
+  basmalaLead: z.object({ audioUrl: z.string(), seconds: z.number().min(0) }).optional(),
   text: z.string(),
   /** AlQuran.cloud tajweed markup, e.g. "[h:1[ٱ]". */
   tajweed: z.string().optional(),
@@ -290,8 +292,6 @@ export const ResolvedClipSchema = z.object({
   /** Arabic names of every surah in the clip, by number. */
   surahNames: z.record(z.string(), z.string()).optional(),
   ayat: z.array(ResolvedAyahSchema),
-  /** Sound-only Basmalah: the reciter's own plays before the first ayah's recitation, which is on screen already. */
-  basmalaLead: z.object({ audioUrl: z.string(), seconds: z.number().min(0) }).optional(),
   mushafPages: z.array(MushafPageSchema).optional(),
   /** Text-only clip: no audio or word timings, ayah lengths are estimates. */
   draft: z.boolean().optional(),
