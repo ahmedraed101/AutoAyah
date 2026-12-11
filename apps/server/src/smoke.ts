@@ -1,6 +1,6 @@
 /**
  * Lightweight API smoke — run with server already up:
- *   AUTOAYAH_URL=http://localhost:3737 npx tsx src/smoke.test.ts
+ *   AUTOAYAH_URL=http://localhost:3737 npx tsx src/smoke.ts
  */
 const base = process.env.AUTOAYAH_URL ?? "http://localhost:3737";
 

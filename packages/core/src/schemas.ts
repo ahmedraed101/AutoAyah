@@ -178,6 +178,8 @@ export const JobSchema = z.object({
   outputPaths: z.array(z.string()).optional(),
   error: z.string().nullable().optional(),
   queuePosition: z.number().int().optional(),
+  /** Set when the job belongs to an automation series; absent for manual renders. */
+  seriesId: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   startedAt: z.string().nullable().optional(),

@@ -66,7 +66,7 @@ export class SeriesService {
     private db: Db,
     private media: MediaLibrary,
     private divisions: () => Promise<QuranDivisions>,
-    private createJob: (config: VideoConfig) => Job,
+    private createJob: (config: VideoConfig, seriesLink?: { seriesId: string; unitKey: string }) => Job,
   ) {}
 
   private loadDivisions() {
@@ -218,11 +218,12 @@ export class SeriesService {
           backgrounds,
         });
         const previous = linkByKey.get(unit.key)?.job_id;
-        const job = this.createJob(config);
+        const job = this.createJob(config, { seriesId: id, unitKey: unit.key });
         if (job.id === previous) {
           unchanged++;
           continue;
         }
+        // The dedupe path returned an existing job, so the link is written here too; fresh jobs got it from enqueue.
         this.db.upsertSeriesItem({
           series_id: id,
           unit_key: unit.key,

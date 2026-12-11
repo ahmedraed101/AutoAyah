@@ -135,6 +135,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  stopSeries: (id: string) => json<{ cancelled: number }>(`/api/series/${id}/stop`, { method: "POST" }),
   setUpload: (body: { jobId: string; platform: PlatformId; url?: string | null }) =>
     json<Upload>("/api/uploads", { method: "PUT", body: JSON.stringify(body) }),
   clearUpload: (jobId: string, platform: PlatformId) => json<{ ok: boolean }>(`/api/uploads/${jobId}/${platform}`, { method: "DELETE" }),

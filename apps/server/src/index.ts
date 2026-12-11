@@ -125,13 +125,13 @@ async function preview(config: VideoConfig, draft = false) {
   return buildProps(await mediaLibrary.localize(config, false), resolver(), limits, draft);
 }
 
-function createJob(config: VideoConfig): Job {
+function createJob(config: VideoConfig, seriesLink?: { seriesId: string; unitKey: string }): Job {
   checkRange(config);
   if (env.RENDER_LIMIT_PER_DAY) {
     const dayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
     if (queue.countSince(dayStart) >= env.RENDER_LIMIT_PER_DAY) throw new Error("Daily render limit reached");
   }
-  return queue.enqueue(config);
+  return queue.enqueue(config, undefined, seriesLink);
 }
 
 const queue = new RenderQueue(db, env.MAX_CONCURRENT_RENDERS, async (queued, onProgress, signal) => {
@@ -451,6 +451,11 @@ app.post(
     res.json(result);
   }),
 );
+app.post("/api/series/:id/stop", (req, res) => {
+  if (!requireDbStorage(res)) return;
+  if (!db.getSeries(req.params.id)) return notFound(res);
+  res.json({ cancelled: queue.cancelSeriesQueued(req.params.id) });
+});
 app.put(
   "/api/uploads",
   handle(async (req, res) => {

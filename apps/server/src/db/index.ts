@@ -347,6 +347,51 @@ export class Db {
     return (this.raw.prepare("SELECT job_id FROM series_items").all() as { job_id: string }[]).map((row) => row.job_id);
   }
 
+  /** Queued manual-lane jobs: never created by a series run. FIFO by created_at. */
+  queuedManual(): JobRow[] {
+    return this.raw
+      .prepare(
+        `SELECT * FROM jobs
+         WHERE status = 'queued' AND id NOT IN (SELECT job_id FROM series_jobs)
+         ORDER BY created_at`,
+      )
+      .all() as JobRow[];
+  }
+
+  /** Queued series-lane jobs grouped by their lowest-series-id lane owner, each group FIFO by created_at. */
+  queuedBySeries(): Map<string, JobRow[]> {
+    const rows = this.raw
+      .prepare(
+        `SELECT j.*, MIN(s.series_id) AS series_id
+         FROM jobs j JOIN series_jobs s ON s.job_id = j.id
+         WHERE j.status = 'queued'
+         GROUP BY j.id
+         ORDER BY j.created_at`,
+      )
+      .all() as (JobRow & { series_id: string })[];
+    const lanes = new Map<string, JobRow[]>();
+    for (const row of rows) {
+      const list = lanes.get(row.series_id) ?? [];
+      list.push(row);
+      lanes.set(row.series_id, list);
+    }
+    return lanes;
+  }
+
+  /** Which series lane owns a job, if any: the lowest linked series id. */
+  seriesLaneOf(jobIds: string[]): Map<string, string> {
+    const out = new Map<string, string>();
+    for (let i = 0; i < jobIds.length; i += 400) {
+      const chunk = jobIds.slice(i, i + 400);
+      const marks = chunk.map(() => "?").join(",");
+      const rows = this.raw
+        .prepare(`SELECT job_id, MIN(series_id) AS series_id FROM series_jobs WHERE job_id IN (${marks}) GROUP BY job_id`)
+        .all(...chunk) as { job_id: string; series_id: string }[];
+      for (const row of rows) out.set(row.job_id, row.series_id);
+    }
+    return out;
+  }
+
   jobsByIds(ids: string[]): JobRow[] {
     const out: JobRow[] = [];
     for (let i = 0; i < ids.length; i += 400) {

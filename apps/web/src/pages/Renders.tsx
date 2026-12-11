@@ -33,6 +33,7 @@ export function Renders() {
   const surahs = useSurahs();
   const catalog = useCatalog();
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [seriesNames, setSeriesNames] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [truncated, setTruncated] = useState(false);
   const [filter, setFilter] = useState<HistoryFilter>("all");
@@ -68,9 +69,26 @@ export function Renders() {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  const active = jobs
-    .filter(isActive)
-    .sort((a, b) => Number(a.status !== "rendering") - Number(b.status !== "rendering") || (a.queuePosition ?? 0) - (b.queuePosition ?? 0));
+  useEffect(() => {
+    void api
+      .series()
+      .then((list) => setSeriesNames(Object.fromEntries(list.map((s) => [s.id, s.name]))))
+      .catch(() => undefined);
+  }, []);
+
+  const active = useMemo(
+    () =>
+      jobs
+        .filter(isActive)
+        .sort((a, b) => Number(a.status !== "rendering") - Number(b.status !== "rendering") || (a.queuePosition ?? 0) - (b.queuePosition ?? 0)),
+    [jobs],
+  );
+  const activeManual = active.filter((job) => !job.seriesId);
+  const activeSeries = useMemo(() => {
+    const groups = new Map<string, Job[]>();
+    for (const job of active) if (job.seriesId) groups.set(job.seriesId, [...(groups.get(job.seriesId) ?? []), job]);
+    return [...groups.entries()];
+  }, [active]);
 
   useEffect(() => {
     // Follow running renders with a request that carries only the active jobs, however long the history is.
@@ -169,16 +187,26 @@ export function Renders() {
         </p>
       ) : null}
 
-      {active.length ? (
+      {activeManual.length ? (
         <section className="pub-section">
-          <h2>{t("rendersActive")}</h2>
+          <h2>{t("yourRenders")}</h2>
           <ul className="list">
-            {active.map((job) => (
+            {activeManual.map((job) => (
               <ActiveRow key={job.id} job={job} onCancel={() => act(api.cancelJob(job.id))} />
             ))}
           </ul>
         </section>
       ) : null}
+      {activeSeries.map(([seriesId, seriesJobs]) => (
+        <section className="pub-section" key={seriesId}>
+          <h2>{seriesNames[seriesId] ?? t("automation")}</h2>
+          <ul className="list">
+            {seriesJobs.map((job) => (
+              <ActiveRow key={job.id} job={job} onCancel={() => act(api.cancelJob(job.id))} />
+            ))}
+          </ul>
+        </section>
+      ))}
 
       {history.length ? (
         <>

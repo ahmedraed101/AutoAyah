@@ -48,6 +48,19 @@ function TrackerBody() {
 
   const requested = params.get("series");
   const current = series.find((item) => item.id === requested) ?? null;
+  const queuedCount = units.filter((item) => item.status === "queued").length;
+
+  const stopRun = async () => {
+    if (!current || !queuedCount || !confirm(t("stopRunConfirm", { n: localDigits(queuedCount, lang) }))) return;
+    setError(undefined);
+    try {
+      const { cancelled } = await api.stopSeries(current.id);
+      if (!cancelled) setError(t("stopRunNoneQueued"));
+      setTick((x) => x + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   useEffect(() => {
     void api.series().then(setSeries).catch((e: Error) => setError(e.message));
@@ -156,6 +169,11 @@ function TrackerBody() {
               </button>
             ))}
           </div>
+          {current && queuedCount ? (
+            <button type="button" className="btn btn-quiet" onClick={() => void stopRun()}>
+              {t("stopRun")}
+            </button>
+          ) : null}
         </div>
       </header>
       {error ? <p className="notice error">{error}</p> : null}

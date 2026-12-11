@@ -4,7 +4,7 @@ import { existsSync, rmSync } from "node:fs";
 import { hashConfig, type Job, type JobStatus, type VideoConfig } from "@autoayah/core";
 import type { Db, JobRow } from "./db/index.js";
 
-function rowToJob(row: JobRow, queuePosition?: number): Job {
+function rowToJob(row: JobRow, queuePosition?: number, seriesId?: string): Job {
   return {
     id: row.id,
     parentId: row.parent_id,
@@ -16,6 +16,7 @@ function rowToJob(row: JobRow, queuePosition?: number): Job {
     outputPaths: row.output_paths_json ? (JSON.parse(row.output_paths_json) as string[]) : undefined,
     error: row.error,
     queuePosition,
+    seriesId,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     startedAt: row.started_at,
@@ -50,7 +51,7 @@ export class RenderQueue {
     this.pump();
   }
 
-  enqueue(config: VideoConfig, parentId?: string): Job {
+  enqueue(config: VideoConfig, parentId?: string, seriesLink?: { seriesId: string; unitKey: string }): Job {
     const configHash = hashConfig(config);
     const existing = this.reusable(configHash);
     if (existing && !parentId) return this.get(existing.id)!;
@@ -72,6 +73,14 @@ export class RenderQueue {
       started_at: null,
       finished_at: null,
     });
+    if (seriesLink) {
+      this.db.upsertSeriesItem({
+        series_id: seriesLink.seriesId,
+        unit_key: seriesLink.unitKey,
+        job_id: id,
+        created_at: now,
+      });
+    }
     this.pump();
     return this.get(id)!;
   }
@@ -95,20 +104,32 @@ export class RenderQueue {
   get(id: string): Job | null {
     const row = this.db.getJob(id);
     if (!row) return null;
-    const pos = row.status === "queued" ? this.db.jobsByStatus("queued").findIndex((j) => j.id === id) : -1;
-    return rowToJob(row, pos >= 0 ? pos + 1 : undefined);
+    const seriesId = this.db.seriesLaneOf([id]).get(id);
+    let queuePosition: number | undefined;
+    if (row.status === "queued") {
+      if (seriesId) {
+        const lane = this.db.queuedBySeries().get(seriesId) ?? [];
+        queuePosition = lane.findIndex((j) => j.id === id) + 1 || undefined;
+      } else {
+        queuePosition = this.db.queuedManual().findIndex((j) => j.id === id) + 1 || undefined;
+      }
+    }
+    return rowToJob(row, queuePosition, seriesId);
   }
 
   /** Newest first. A status filter reads only those rows, so following the active jobs stays cheap as the history grows. */
   list(limit = 50, statuses?: readonly JobStatus[]): Job[] {
-    const waiting = new Map(this.db.jobsByStatus("queued").map((j, i) => [j.id, i + 1]));
+    const positions = new Map<string, number>();
+    this.db.queuedManual().forEach((row, i) => positions.set(row.id, i + 1));
+    for (const lane of this.db.queuedBySeries().values()) lane.forEach((row, i) => positions.set(row.id, i + 1));
     const rows = statuses
       ? statuses
           .flatMap((status) => this.db.jobsByStatus(status))
           .sort((a, b) => b.created_at.localeCompare(a.created_at))
           .slice(0, limit)
       : this.db.listJobs(limit);
-    return rows.map((r) => rowToJob(r, waiting.get(r.id)));
+    const laneOf = this.db.seriesLaneOf(rows.map((r) => r.id));
+    return rows.map((r) => rowToJob(r, positions.get(r.id), laneOf.get(r.id)));
   }
 
   countSince(isoTime: string): number {
@@ -125,6 +146,17 @@ export class RenderQueue {
       this.events.emit(id, this.get(id));
     }
     return this.get(id);
+  }
+
+  /** Stop a series run: cancel its queued jobs; the render in flight keeps going. */
+  cancelSeriesQueued(seriesId: string): number {
+    const rows = this.db.queuedBySeries().get(seriesId) ?? [];
+    const now = new Date().toISOString();
+    for (const row of rows) {
+      this.db.updateJob(row.id, { status: "cancelled", updated_at: now, finished_at: now });
+      this.events.emit(row.id, this.get(row.id));
+    }
+    return rows.length;
   }
 
   retry(id: string): Job | null {
@@ -175,9 +207,23 @@ export class RenderQueue {
     }
   }
 
+  private lastSeriesLane: string | null = null;
+
+  /** Manual renders always go first; series lanes take turns so two runs progress together. */
+  private pickNext(): JobRow | null {
+    const manual = this.db.queuedManual();
+    if (manual.length) return manual[0]!;
+    const lanes = this.db.queuedBySeries();
+    if (!lanes.size) return null;
+    const ids = [...lanes.keys()].sort();
+    const lane = this.lastSeriesLane ? (ids.find((id) => id > this.lastSeriesLane!) ?? ids[0]!) : ids[0]!;
+    this.lastSeriesLane = lane;
+    return lanes.get(lane)![0]!;
+  }
+
   private pump() {
     while (this.active < this.maxConcurrent) {
-      const next = this.db.jobsByStatus("queued")[0];
+      const next = this.pickNext();
       if (!next) break;
       this.active++;
       const now = new Date().toISOString();

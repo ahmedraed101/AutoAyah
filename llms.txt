@@ -16,6 +16,7 @@ Default: http://localhost:3737
 - POST /api/preview?draft=1 — same, text only: no recitation audio or word timings, durations are estimates
 - POST /api/jobs — enqueue render
 - GET /api/jobs — render jobs, newest first; ?limit=N (default 50, at most 5000), ?status=queued|rendering|done|failed|cancelled|active
+  `queuePosition` is per lane (manual vs each series); jobs belonging to a series carry `seriesId`
   (active = queued or rendering, and returns all of them unless limit is set)
 - GET /api/jobs/:id
 - GET /api/jobs/:id/events — SSE progress
@@ -23,6 +24,7 @@ Default: http://localhost:3737
 - GET/POST /api/series, GET/PUT/DELETE /api/series/:id — a named automation (one video per surah, juz, hizb, rub, page, manzil, or chunk of ayat)
 - GET /api/series/:id/units — each unit's render status and where it was uploaded
 - POST /api/series/:id/run — body `{ select: {type:"all"|"range"|"keys"|"nextN", ...}, regenerate? }` queues the chosen units
+- POST /api/series/:id/stop — cancel a series' queued jobs; the render in flight finishes on its own
 - PUT /api/uploads — `{ jobId, platform, url? }` records an upload tick; DELETE /api/uploads/:jobId/:platform clears it
 - GET /api/published — finished videos made by hand (not part of a series), with the same upload ticks
 - GET /api/youtube/connect → 302 Google consent; add the redirect URI it carries to your Google OAuth client first

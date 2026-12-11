@@ -147,6 +147,13 @@ export function openApiSpec(publicUrl: string) {
           responses: { "200": { description: "{ queued, skipped, error? }" } },
         },
       },
+      "/api/series/{id}/stop": {
+        post: {
+          summary: "Cancel a series' queued jobs; the video rendering now finishes on its own",
+          parameters: idParam,
+          responses: { "200": { description: "{ cancelled }" } },
+        },
+      },
       "/api/uploads": {
         put: { summary: "Mark a finished video as uploaded to a platform, with an optional link", responses: { "200": { description: "Upload" } } },
       },
