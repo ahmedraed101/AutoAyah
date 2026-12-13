@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { projectName, type Project, type VideoConfig } from "@autoayah/core";
+import { PresetSettingsSchema, projectName, type Preset, type PresetSettings, type Project, type VideoConfig } from "@autoayah/core";
 import { decrypt, encrypt } from "./crypto.js";
-import type { Db } from "./db/index.js";
+import type { Db, ProjectRow, PresetRow } from "./db/index.js";
 
 export type ApiKeys = {
   pexels?: string;
@@ -20,53 +20,110 @@ export class DbStore {
     private appSecret: string,
   ) {}
 
-  listProjects(): Project[] {
-    return this.db.listProjects().map((p) => ({
+  private toProject(p: ProjectRow): Project {
+    return {
       id: p.id,
       name: p.name,
+      title: p.title,
       createdAt: p.created_at,
       updatedAt: p.updated_at,
       config: JSON.parse(p.config_json) as VideoConfig,
-    }));
+    };
+  }
+
+  listProjects(): Project[] {
+    return this.db.listProjects().map((p) => this.toProject(p));
   }
 
   getProject(id: string): Project | null {
     const p = this.db.getProject(id);
-    if (!p) return null;
-    return {
-      id: p.id,
-      name: p.name,
-      createdAt: p.created_at,
-      updatedAt: p.updated_at,
-      config: JSON.parse(p.config_json) as VideoConfig,
-    };
+    return p ? this.toProject(p) : null;
   }
 
-  /** Projects are named by their attributes; saving a video that already has a project updates that project. */
-  saveProject(input: { id?: string; config: VideoConfig }): Project {
+  /** With the id of an existing project, updates it; otherwise creates a new one. An omitted title is left as it was. */
+  saveProject(input: { id?: string; title?: string | null; config: VideoConfig }): Project {
     const now = new Date().toISOString();
-    const name = projectName(input.config);
-    const sameName = this.db.listProjects().find((p) => p.name === name);
-    const id = sameName?.id ?? input.id ?? randomUUID();
-    const existing = this.getProject(id);
-    this.db.upsertProject({
-      id,
-      name,
-      config_json: JSON.stringify(input.config),
-      created_at: existing?.createdAt ?? now,
-      updated_at: now,
-    });
-    return {
-      id,
-      name,
+    const existing = input.id ? this.getProject(input.id) : null;
+    return this.putProject({
+      id: existing?.id ?? randomUUID(),
+      name: projectName(input.config),
+      title: input.title === undefined ? (existing?.title ?? null) : input.title,
       config: input.config,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    };
+    });
+  }
+
+  /** Stores the project exactly as given; used by save and by Undo. */
+  putProject(project: Project): Project {
+    this.db.upsertProject({
+      id: project.id,
+      name: project.name,
+      title: project.title ?? null,
+      config_json: JSON.stringify(project.config),
+      created_at: project.createdAt,
+      updated_at: project.updatedAt,
+    });
+    return project;
+  }
+
+  /** Keeps updatedAt so renaming does not reorder the list. */
+  renameProject(id: string, title: string | null): Project | null {
+    const existing = this.getProject(id);
+    return existing ? this.putProject({ ...existing, title }) : null;
   }
 
   deleteProject(id: string) {
     this.db.deleteProject(id);
+  }
+
+  listPresets(): Preset[] {
+    const presets: Preset[] = [];
+    for (const row of this.db.listPresets()) {
+      const settings = PresetSettingsSchema.safeParse(JSON.parse(row.settings_json));
+      if (!settings.success) continue;
+      presets.push(this.toPreset(row, settings.data));
+    }
+    return presets;
+  }
+
+  createPreset(input: { name: string; settings: PresetSettings; isDefault?: boolean }): Preset {
+    const now = new Date().toISOString();
+    return this.putPreset({
+      id: randomUUID(),
+      name: input.name,
+      isDefault: input.isDefault ?? false,
+      createdAt: now,
+      updatedAt: now,
+      settings: input.settings,
+    });
+  }
+
+  putPreset(preset: Preset): Preset {
+    this.db.upsertPreset({
+      id: preset.id,
+      name: preset.name,
+      settings_json: JSON.stringify(preset.settings),
+      is_default: preset.isDefault ? 1 : 0,
+      created_at: preset.createdAt,
+      updated_at: preset.updatedAt,
+    });
+    return preset;
+  }
+
+  deletePreset(id: string) {
+    this.db.deletePreset(id);
+  }
+
+  private toPreset(row: PresetRow, settings: PresetSettings): Preset {
+    return {
+      id: row.id,
+      name: row.name,
+      isDefault: row.is_default === 1,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      settings,
+    };
   }
 
   getKeys(): ApiKeys {

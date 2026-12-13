@@ -11,7 +11,11 @@ import { ZodError, z } from "zod";
 import {
   MediaRefSchema,
   PlatformIdSchema,
+  PresetSchema,
+  PresetSettingsSchema,
+  ProjectSchema,
   SeriesInputSchema,
+  TitleSchema,
   UnitSelectSchema,
   UploadInputSchema,
   VideoConfigSchema,
@@ -374,7 +378,27 @@ app.post(
     if (!requireDbStorage(res)) return;
     const config = VideoConfigSchema.parse(req.body?.config ?? {});
     const id = typeof req.body?.id === "string" && req.body.id ? req.body.id : undefined;
-    res.json(store.saveProject({ id, config }));
+    const title = TitleSchema.nullable().optional().parse(req.body?.title);
+    res.json(store.saveProject({ id, title, config }));
+  }),
+);
+app.put(
+  "/api/projects/:id",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const project = ProjectSchema.parse(req.body);
+    if (project.id !== req.params.id) throw new Error("project id does not match the URL");
+    res.json(store.putProject(project));
+  }),
+);
+app.patch(
+  "/api/projects/:id",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const { title } = z.object({ title: TitleSchema.nullable() }).parse(req.body ?? {});
+    const project = store.renameProject(req.params.id as string, title);
+    if (!project) return notFound(res);
+    res.json(project);
   }),
 );
 app.delete("/api/projects/:id", (req, res) => {
@@ -382,6 +406,40 @@ app.delete("/api/projects/:id", (req, res) => {
   store.deleteProject(req.params.id);
   res.json({ ok: true });
 });
+app.get(
+  "/api/presets",
+  handle(async (_req, res) => {
+    if (!requireDbStorage(res)) return;
+    res.json(store.listPresets());
+  }),
+);
+app.post(
+  "/api/presets",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const body = z
+      .object({ name: TitleSchema, settings: PresetSettingsSchema, isDefault: z.boolean().optional() })
+      .parse(req.body ?? {});
+    res.json(store.createPreset(body));
+  }),
+);
+app.put(
+  "/api/presets/:id",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const preset = PresetSchema.parse(req.body);
+    if (preset.id !== req.params.id) throw new Error("preset id does not match the URL");
+    res.json(store.putPreset(preset));
+  }),
+);
+app.delete(
+  "/api/presets/:id",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    store.deletePreset(req.params.id as string);
+    res.json({ ok: true });
+  }),
+);
 app.post(
   "/api/projects/clear",
   handle(async (_req, res) => {

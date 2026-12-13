@@ -263,6 +263,20 @@ export function openApiSpec(publicUrl: string) {
       "/api/projects/clear": {
         post: { summary: "Delete every saved project", responses: { "200": { description: "{ removed }" } } },
       },
+      "/api/projects/{id}": {
+        parameters: idParam,
+        put: { summary: "Store a project exactly as given (Undo); the body id must match the path", responses: { "200": { description: "Project" } } },
+        patch: { summary: "Rename a project; title null clears it", responses: { "200": { description: "Project" }, "404": { description: "Not found" } } },
+      },
+      "/api/presets": {
+        get: { summary: "List presets (name, isDefault, settings without ayat)", responses: { "200": { description: "Presets" } } },
+        post: { summary: "Create a preset from settings; isDefault clears the other default", responses: { "200": { description: "Preset" } } },
+      },
+      "/api/presets/{id}": {
+        parameters: idParam,
+        put: { summary: "Store a preset exactly as given; the body id must match the path", responses: { "200": { description: "Preset" } } },
+        delete: { summary: "Delete a preset", responses: { "200": { description: "{ ok }" } } },
+      },
       "/api/series/clear": {
         post: { summary: "Delete every series definition; the videos stay", responses: { "200": { description: "{ removed }" } } },
       },
