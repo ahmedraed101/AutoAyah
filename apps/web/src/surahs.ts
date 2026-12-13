@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { endSurah, spansSurahs, type QuranDivision, type QuranDivisions, type VideoConfig } from "@autoayah/core";
+import { endSurah, spansSurahs, type Project, type QuranDivision, type QuranDivisions, type VideoConfig } from "@autoayah/core";
 import { api } from "./api";
 
 export type Surah = { number: number; name: string; englishName: string; numberOfAyahs: number };
@@ -42,6 +42,11 @@ export function rangeText(c: Range, surahs: Surah[], lang: string) {
   const first = surahTitle(surahs, c.surah, lang);
   if (spansSurahs(c)) return `${first} ${d(c.from)} – ${surahTitle(surahs, endSurah(c), lang)} ${d(c.to)}`;
   return `${first} ${c.from === c.to ? d(c.from) : `${d(c.from)}–${d(c.to)}`}`;
+}
+
+/** A project's own title, or its ayat and date when it has none. */
+export function projectLabel(p: Pick<Project, "title" | "config" | "updatedAt">, surahs: Surah[], lang: string) {
+  return p.title || `${rangeText(p.config, surahs, lang)} · ${new Date(p.updatedAt).toLocaleDateString(lang === "ar" ? "ar-EG" : "en")}`;
 }
 
 /** Picker label: "٢ ـ إِنَّ ٱللَّهَ (البقرة ٢٦–٤٣)", "١ ـ بِسْمِ ٱللَّهِ (الفاتحة ١ إلى البقرة ٢٥)". */

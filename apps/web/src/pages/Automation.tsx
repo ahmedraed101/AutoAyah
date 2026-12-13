@@ -72,7 +72,7 @@ function AutomationBody() {
 
   useEffect(() => {
     void reload();
-    void api.projects().then(setProjects).catch(() => undefined);
+    void api.listProjects().then(setProjects).catch(() => undefined);
   }, []);
 
   useEffect(() => {

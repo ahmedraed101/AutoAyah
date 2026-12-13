@@ -4,6 +4,8 @@ import type {
   JobStatus,
   MediaRef,
   PlatformId,
+  Preset,
+  PresetSettings,
   Project,
   QuranDivisions,
   Series,
@@ -83,10 +85,20 @@ export const api = {
   cancelJob: (id: string) => json<Job>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   retryJob: (id: string) => json<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),
   deleteJob: (id: string) => json<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
-  projects: () => json<Project[]>("/api/projects"),
-  saveProject: (p: { id?: string; config: VideoConfig }) =>
+  listProjects: () => json<Project[]>("/api/projects"),
+  saveProject: (p: { id?: string; title?: string | null; config: VideoConfig }) =>
     json<Project>("/api/projects", { method: "POST", body: JSON.stringify(p) }),
+  putProject: (project: Project) =>
+    json<Project>(`/api/projects/${encodeURIComponent(project.id)}`, { method: "PUT", body: JSON.stringify(project) }),
+  renameProject: (id: string, title: string | null) =>
+    json<Project>(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   deleteProject: (id: string) => json<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  listPresets: () => json<Preset[]>("/api/presets"),
+  createPreset: (body: { name: string; settings: PresetSettings; isDefault?: boolean }) =>
+    json<Preset>("/api/presets", { method: "POST", body: JSON.stringify(body) }),
+  putPreset: (preset: Preset) =>
+    json<Preset>(`/api/presets/${encodeURIComponent(preset.id)}`, { method: "PUT", body: JSON.stringify(preset) }),
+  deletePreset: (id: string) => json<{ ok: boolean }>(`/api/presets/${encodeURIComponent(id)}`, { method: "DELETE" }),
   keysStatus: () => json<Record<string, boolean | string>>("/api/keys"),
   saveKeys: (keys: Record<string, string | null>) => json<{ ok: boolean }>("/api/keys", { method: "PUT", body: JSON.stringify(keys) }),
   testQf: (keys: { qfClientId?: string; qfClientSecret?: string }) =>

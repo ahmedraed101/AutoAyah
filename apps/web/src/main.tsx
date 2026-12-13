@@ -5,6 +5,7 @@ import "@fontsource-variable/readex-pro";
 import "./i18n";
 import "./styles.css";
 import { api } from "./api";
+import { FeedbackHost } from "./components/Feedback";
 import { Layout } from "./components/Layout";
 import { Automation } from "./pages/Automation";
 import { Downloads } from "./pages/Downloads";
@@ -15,10 +16,32 @@ import { Published } from "./pages/Published";
 import { Renders } from "./pages/Renders";
 import { Settings } from "./pages/Settings";
 import { Tracker } from "./pages/Tracker";
-import { useEditor } from "./store";
+import { savedItems } from "./savedItems";
+import { editorStore, hadDraft, useEditor } from "./store";
+
+/** Loads the app config and, for a fresh editor, the default preset. Failures are logged so the app still opens. */
+async function loadApp() {
+  try {
+    const cfg = await api.config();
+    editorStore.getState().setAppConfig(cfg);
+    if (hadDraft) return;
+    const presets = await savedItems(cfg.storageMode)
+      .listPresets()
+      .catch((e: Error) => {
+        console.error(e);
+        return [];
+      });
+    const fallback = presets.find((p) => p.isDefault);
+    const { missing, newVideo } = editorStore.getState();
+    // The editor may already be in use by the time the presets arrive.
+    if (fallback && missing.surah && missing.reciter) newVideo(fallback.settings);
+  } catch (e) {
+    console.error(e);
+  }
+}
 
 function App() {
-  const { setAppConfig, setTheme, setLang, lang, theme } = useEditor();
+  const { setTheme, setLang, lang, theme } = useEditor();
   const [ready, setReady] = useState(false);
   const [needLogin, setNeedLogin] = useState(false);
 
@@ -37,15 +60,14 @@ function App() {
           setReady(true);
           return;
         }
-        const cfg = await api.config();
-        setAppConfig(cfg);
+        await loadApp();
         setReady(true);
       } catch (e) {
         console.error(e);
         setReady(true);
       }
     })();
-  }, [setAppConfig, setTheme, setLang]);
+  }, [setTheme, setLang]);
 
   if (!ready)
     return (
@@ -58,7 +80,7 @@ function App() {
       <Login
         onOk={() => {
           setNeedLogin(false);
-          void api.config().then(setAppConfig);
+          void loadApp();
         }}
       />
     );
@@ -86,5 +108,6 @@ function App() {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />
+    <FeedbackHost />
   </StrictMode>,
 );

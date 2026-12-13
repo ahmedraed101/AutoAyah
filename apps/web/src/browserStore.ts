@@ -1,5 +1,5 @@
 import Dexie, { type Table } from "dexie";
-import { ProjectSchema, projectName, type Project, type VideoConfig } from "@autoayah/core";
+import { PresetSchema, ProjectSchema, TitleSchema, projectName, type Preset, type PresetSettings, type Project, type VideoConfig } from "@autoayah/core";
 
 export type BrowserKeys = {
   pexels?: string;
@@ -12,6 +12,7 @@ export type BrowserKeys = {
 
 class AutoAyahDB extends Dexie {
   projects!: Table<Project, string>;
+  presets!: Table<Preset, string>;
   keys!: Table<{ id: string } & BrowserKeys, string>;
 
   constructor() {
@@ -19,6 +20,9 @@ class AutoAyahDB extends Dexie {
     this.version(1).stores({
       projects: "id, updatedAt",
       keys: "id",
+    });
+    this.version(2).stores({
+      presets: "id, createdAt",
     });
   }
 }
@@ -29,25 +33,58 @@ export const browserStore = {
   async listProjects(): Promise<Project[]> {
     return db.projects.orderBy("updatedAt").reverse().toArray();
   },
-  /** Projects are named by their attributes; saving a video that already has a project updates that project. */
-  async saveProject(input: { id?: string; config: VideoConfig }): Promise<Project> {
+  /** With the id of an existing project, updates it; otherwise creates a new one. An omitted title is left as it was. */
+  async saveProject(input: { id?: string; title?: string | null; config: VideoConfig }): Promise<Project> {
     const now = new Date().toISOString();
-    const name = projectName(input.config);
-    const sameName = (await db.projects.toArray()).find((p) => p.name === name);
-    const id = sameName?.id ?? input.id ?? crypto.randomUUID();
-    const existing = await db.projects.get(id);
-    const project: Project = {
-      id,
-      name,
+    const existing = input.id ? await db.projects.get(input.id) : undefined;
+    return this.putProject({
+      id: existing?.id ?? crypto.randomUUID(),
+      name: projectName(input.config),
+      title: input.title === undefined ? (existing?.title ?? null) : input.title,
       config: input.config,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    };
+    });
+  },
+  /** Stores the project exactly as given; used by save and by Undo. */
+  async putProject(project: Project): Promise<Project> {
     await db.projects.put(project);
     return project;
   },
+  /** Keeps updatedAt so renaming does not reorder the list. */
+  async renameProject(id: string, title: string | null): Promise<Project> {
+    const existing = await db.projects.get(id);
+    if (!existing) throw new Error("Project not found");
+    return this.putProject({ ...existing, title });
+  },
   async deleteProject(id: string) {
     await db.projects.delete(id);
+  },
+  async listPresets(): Promise<Preset[]> {
+    const rows = await db.presets.orderBy("createdAt").toArray();
+    return rows.filter((p) => PresetSchema.safeParse(p).success);
+  },
+  async createPreset(input: { name: string; settings: PresetSettings; isDefault?: boolean }): Promise<Preset> {
+    const now = new Date().toISOString();
+    return this.putPreset({
+      id: crypto.randomUUID(),
+      name: input.name,
+      isDefault: input.isDefault ?? false,
+      createdAt: now,
+      updatedAt: now,
+      settings: input.settings,
+    });
+  },
+  /** Making a preset the default clears the default on the others. */
+  async putPreset(preset: Preset): Promise<Preset> {
+    await db.transaction("rw", db.presets, async () => {
+      if (preset.isDefault) await db.presets.filter((p) => p.id !== preset.id && p.isDefault).modify({ isDefault: false });
+      await db.presets.put(preset);
+    });
+    return preset;
+  },
+  async deletePreset(id: string) {
+    await db.presets.delete(id);
   },
   async getKeys(): Promise<BrowserKeys> {
     const { id: _id, ...keys } = (await db.keys.get("default")) ?? { id: "default" };
@@ -59,10 +96,12 @@ export const browserStore = {
   exportProject(project: Project) {
     return JSON.stringify(project, null, 2);
   },
-  /** Validates an exported project; the import gets a fresh id so it never overwrites an existing one. */
-  importProject(json: string): { config: VideoConfig } {
-    const parsed = ProjectSchema.pick({ config: true }).safeParse(JSON.parse(json));
+  /** Validates an exported project; the import gets a fresh id so it never overwrites an existing one. The title is kept only when valid. */
+  importProject(json: string): { config: VideoConfig; title?: string } {
+    const raw: unknown = JSON.parse(json);
+    const parsed = ProjectSchema.pick({ config: true }).safeParse(raw);
     if (!parsed.success) throw new Error(`Invalid project file: ${parsed.error.issues[0]?.message ?? "unknown error"}`);
-    return parsed.data;
+    const title = TitleSchema.safeParse((raw as { title?: unknown }).title);
+    return { config: parsed.data.config, title: title.success ? title.data : undefined };
   },
 };

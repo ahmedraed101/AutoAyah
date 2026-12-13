@@ -26,6 +26,8 @@ const PATHS = {
   save: "M6 4h9.5L19 7.5V19a1 1 0 01-1 1H6a1 1 0 01-1-1V5a1 1 0 011-1z M8 4v5h7V4 M8 20v-6h8v6",
   expand: "M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5",
   collapse: "M4 9h5V4 M15 4v5h5 M4 15h5v5 M20 15h-5v5",
+  pencil: "M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4",
+  star: "M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z",
 } as const;
 
 export type IconName = keyof typeof PATHS;

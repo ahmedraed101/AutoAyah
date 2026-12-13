@@ -349,6 +349,20 @@ input[type="number"] {
   gap: 6px;
 }
 
+@media (max-width: 639px) {
+  .action-row {
+    flex-wrap: wrap;
+  }
+
+  .action-info {
+    flex-basis: 100%;
+  }
+
+  .action-row .hide-xs {
+    display: none;
+  }
+}
+
 .project-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1453,6 +1467,12 @@ input[type="range"]::-moz-range-thumb {
   color: var(--turq);
 }
 
+.project-title {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .list-actions {
   flex: none;
   display: flex;
@@ -2378,6 +2398,90 @@ input[type="range"]::-moz-range-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.modal {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+/* The padding sits inside, so a click on the dialog element itself is a click on its backdrop. */
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+
+.modal::backdrop {
+  background: rgb(6 14 22 / 0.66);
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.toast-region {
+  position: fixed;
+  inset-inline: 16px;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+@media (min-width: 900px) {
+  .toast-region {
+    bottom: 24px;
+  }
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 480px;
+  padding-block: 10px;
+  padding-inline: 16px 10px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+
+.toast.is-error {
+  color: var(--tomato);
+  background: color-mix(in srgb, var(--tomato) 12%, var(--surface));
 }
 
 /* ---------- published page ---------- */

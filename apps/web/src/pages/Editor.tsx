@@ -22,18 +22,20 @@ import {
 import { Link } from "react-router-dom";
 import { AutoAyahComposition, restFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
-import { browserStore } from "../browserStore";
 import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { showToast } from "../components/Feedback";
+import { NameDialog } from "../components/NameDialog";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } from "../components/controls";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
-import { useEditor, type Panel } from "../store";
+import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
+import { savedItems } from "../savedItems";
 import { RangePicker } from "../components/RangePicker";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { useDivisionTitle } from "../components/SurahLabel";
-import { localDigits, rangeText, surahTitle, useSurahs } from "../surahs";
+import { localDigits, projectLabel, rangeText, surahTitle, useSurahs } from "../surahs";
 import { groupBy, languageName } from "../catalog";
 
 type Option = { id: string; name: string; nameAr?: string; language?: string; hasWordTimings?: boolean };
@@ -79,8 +81,23 @@ const draftKey = (c: VideoConfig) =>
 export function Editor({ variant = "editor" }: { variant?: "editor" | "template" }) {
   const template = variant === "template";
   const { t } = useTranslation();
-  const { config, configError, missing, setConfig, setNested, panel, setPanel, appConfig, selectedAyah, setSelectedAyah, setProject, projectId, lang } =
-    useEditor();
+  const {
+    config,
+    configError,
+    missing,
+    setConfig,
+    setNested,
+    panel,
+    setPanel,
+    appConfig,
+    selectedAyah,
+    setSelectedAyah,
+    setProject,
+    project,
+    lang,
+    newVideo,
+    restore,
+  } = useEditor();
 
   const surahs = useSurahs();
   const divisionTitle = useDivisionTitle();
@@ -95,7 +112,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [draftError, setDraftError] = useState<string>();
   const { jobs, upsert } = useJobs();
   const [dismissedResult, setDismissedResult] = useState<string>();
-  const [status, setStatus] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const library = useBackgroundLibrary(panel === "background");
   const composeAbort = useRef<AbortController | null>(null);
@@ -237,6 +255,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const totalSeconds = slides?.reduce((sum, s) => sum + s.durationInSeconds, 0) ?? 0;
 
   const name = projectName(config);
+  const dirty = isDirty({ config, missing, project });
   const multiSurah = spansSurahs(config);
   const division = divisionTitle(config);
   const slideRef = (s: { ayah: { surah?: number; number: number } }) => ({ surah: s.ayah.surah ?? config.surah, ayah: s.ayah.number });
@@ -283,14 +302,57 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     upsert(await api.createJob(config));
   };
 
-  const saveProject = async () => {
-    const p =
-      appConfig?.storageMode === "browser"
-        ? await browserStore.saveProject({ id: projectId, config })
-        : await api.saveProject({ id: projectId, config });
-    setProject(p.name, p.id);
-    setStatus(t("saved"));
-    setTimeout(() => setStatus(undefined), 2000);
+  const items = savedItems(appConfig?.storageMode);
+
+  /** Updates the open project in place. Undo puts back the config it was saved with before. */
+  const updateProject = async (open: OpenProject) => {
+    setSaving(true);
+    try {
+      const p = await items.saveProject({ id: open.id, config });
+      // Another video may have been opened while this one was saving.
+      if (editorStore.getState().project?.id === open.id) setProject({ id: p.id, title: p.title ?? null, saved: config });
+      if (p.id !== open.id) {
+        showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
+        return;
+      }
+      showToast(t("projectUpdated", { name: projectLabel(p, surahs, lang) }), {
+        undo: async () => {
+          await items.saveProject({ id: open.id, config: open.saved });
+          const now = editorStore.getState();
+          const current = now.project;
+          if (current?.id === open.id) now.setProject({ ...current, saved: open.saved });
+        },
+      });
+    } catch (e) {
+      showToast((e as Error).message, { error: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onSave = () => {
+    if (project) void updateProject(project);
+    else setNaming(true);
+  };
+
+  const saveNamed = async (title: string) => {
+    const p = await items.saveProject({ title, config });
+    setProject({ id: p.id, title: p.title ?? null, saved: config });
+    showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
+  };
+
+  /** Starts a fresh video from the default preset. Undo brings back the current one when it had unsaved work. */
+  const startNew = async () => {
+    const fallback = await items
+      .listPresets()
+      .then((list) => list.find((x) => x.isDefault))
+      .catch((e: Error) => {
+        showToast(e.message, { error: true });
+        return undefined;
+      });
+    const snapshot = takeSnapshot(editorStore.getState());
+    newVideo(fallback?.settings);
+    if (hasUnsavedWork(snapshot)) showToast(t("newVideoStarted"), { undo: () => editorStore.getState().restore(snapshot) });
   };
 
   const applyMedia = (m: MediaResult) => {
@@ -977,47 +1039,74 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
               </>
             ) : (
               <span className="project-name" title={missing.surah ? undefined : name}>
-                {status ??
-                  (missing.surah ? (
-                    <span className="project-sub">{t("startTitle")}</span>
-                  ) : (
-                    <>
-                      {division ? <strong>{division} </strong> : null}
-                      <bdi dir={lang === "ar" ? "rtl" : "ltr"}>{rangeText(config, surahs, lang)}</bdi>
-                      <span className="project-sub">
-                        {missing.reciter
-                          ? t("needReciter")
-                          : job?.status === "failed"
-                            ? `${t("status_failed")}: ${job.error ?? ""}`
-                            : `${t(config.mode)} · ${config.aspectRatio}`}
-                        {othersActive ? (
-                          <Link className="queue-link" to="/renders">
-                            {t("otherRenders", { n: othersActive })}
-                          </Link>
-                        ) : null}
-                      </span>
-                    </>
-                  ))}
+                {missing.surah ? (
+                  <span className="project-sub">{t("startTitle")}</span>
+                ) : (
+                  <>
+                    {project?.title ? <strong dir="auto">{project.title} </strong> : null}
+                    {division ? <strong>{division} </strong> : null}
+                    <bdi dir={lang === "ar" ? "rtl" : "ltr"}>{rangeText(config, surahs, lang)}</bdi>
+                    <span className="project-sub">
+                      {missing.reciter
+                        ? t("needReciter")
+                        : job?.status === "failed"
+                          ? `${t("status_failed")}: ${job.error ?? ""}`
+                          : `${t(config.mode)} · ${config.aspectRatio}`}
+                      {dirty ? ` · ${t("unsavedChanges")}` : null}
+                      {othersActive ? (
+                        <Link className="queue-link" to="/renders">
+                          {t("otherRenders", { n: othersActive })}
+                        </Link>
+                      ) : null}
+                    </span>
+                  </>
+                )}
               </span>
             )}
           </div>
           {template ? null : (
             <>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                aria-label={t("newVideo")}
+                title={t("newVideo")}
+                onClick={() => void startNew()}
+              >
+                <Icon name="plus" size={18} />
+                <span className="hide-xs">{t("newVideo")}</span>
+              </button>
               {rendering ? (
                 <button type="button" className="btn btn-quiet" onClick={() => void api.cancelJob(rendering.id).then(upsert)}>
                   {t("cancel")}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  aria-label={t("saveProject")}
-                  disabled={!ready}
-                  onClick={() => void saveProject().catch((e: Error) => setError(e.message))}
-                >
-                  <Icon name="save" size={18} />
-                  <span className="hide-xs">{t("saveProject")}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    aria-label={t("saveProject")}
+                    title={t("saveProject")}
+                    disabled={!ready || saving}
+                    onClick={onSave}
+                  >
+                    <Icon name="save" size={18} />
+                    <span className="hide-xs">{t("saveProject")}</span>
+                  </button>
+                  {project ? (
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      aria-label={t("saveAsNew")}
+                      title={t("saveAsNew")}
+                      disabled={!ready || saving}
+                      onClick={() => setNaming(true)}
+                    >
+                      <Icon name="copy" size={18} />
+                      <span className="hide-xs">{t("saveAsNew")}</span>
+                    </button>
+                  ) : null}
+                </>
               )}
               <span className="select export-select">
                 <select aria-label={t("exportFormat")} value={config.export} onChange={(e) => setConfig({ export: e.target.value as VideoConfig["export"] })}>
@@ -1041,6 +1130,17 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
           )}
         </div>
       </footer>
+
+      {naming ? (
+        <NameDialog
+          title={project ? t("saveAsNew") : t("saveProjectTitle")}
+          label={t("name")}
+          initial={rangeText(config, surahs, lang)}
+          action={project ? t("saveAsNew") : t("saveProject")}
+          onSubmit={saveNamed}
+          onClose={() => setNaming(false)}
+        />
+      ) : null}
 
       {fullscreenPreview
         ? createPortal(
