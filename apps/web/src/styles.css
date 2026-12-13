@@ -184,6 +184,14 @@ input[type="number"] {
   background: var(--surface-2);
 }
 
+.icon-btn.is-on {
+  color: var(--saffron);
+}
+
+.icon-btn.danger {
+  color: var(--tomato);
+}
+
 .lang-btn {
   font-size: 15px;
   font-weight: 600;
@@ -756,6 +764,8 @@ input[type="number"] {
   display: flex;
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tool-tabs button {
@@ -2435,6 +2445,44 @@ input[type="range"]::-moz-range-thumb {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.preset-wide {
+  width: 100%;
+}
+
+.preset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.preset-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .check-row {

@@ -18,8 +18,9 @@ import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { NeedsDb } from "../components/NeedsDb";
+import { savedItems } from "../savedItems";
 import { EditorStoreContext, createEditorStore, useEditor } from "../store";
-import { localDigits, useDivisions, useSurahs } from "../surahs";
+import { localDigits, projectLabel, useDivisions, useSurahs } from "../surahs";
 
 const KINDS: SeriesUnitKind[] = ["surah", "juz", "hizb", "rub", "page", "manzil", "chunk"];
 const kindLabel = (kind: SeriesUnitKind) => (kind === "chunk" ? "kind_chunk" : `kind_${kind}`);
@@ -83,6 +84,23 @@ function AutomationBody() {
   useEffect(() => {
     if (series && id && !series.some((s) => s.id === id)) setId(null);
   }, [series, id]);
+
+  useEffect(() => {
+    // A new series starts from the default preset; a series picked meanwhile keeps its own template.
+    if (id) return;
+    let live = true;
+    savedItems(appConfig?.storageMode)
+      .listPresets()
+      .then((list) => {
+        const fallback = list.find((p) => p.isDefault);
+        if (live && fallback && loadedId.current === null && store.getState().missing.reciter) store.getState().applyPreset(fallback.settings);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!id) {
@@ -256,7 +274,7 @@ function AutomationBody() {
               <option value="">{t("choose")}</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
-                  {project.name}
+                  {projectLabel(project, surahs, lang)}
                 </option>
               ))}
             </select>

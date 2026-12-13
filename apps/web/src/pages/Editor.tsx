@@ -26,6 +26,7 @@ import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
 import { showToast } from "../components/Feedback";
 import { NameDialog } from "../components/NameDialog";
+import { PresetsPanel } from "../components/PresetsPanel";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } from "../components/controls";
 import { Icon, Rosette } from "../components/Icon";
@@ -40,7 +41,7 @@ import { groupBy, languageName } from "../catalog";
 
 type Option = { id: string; name: string; nameAr?: string; language?: string; hasWordTimings?: boolean };
 
-const TABS: Panel[] = ["ayat", "recitation", "look", "background"];
+const TABS: Panel[] = ["ayat", "recitation", "look", "background", "presets"];
 const VIEWS: VideoMode[] = ["mushafPage", "ayah"];
 const EXPORTS: { value: VideoConfig["export"]; label: string }[] = [
   { value: "mp4", label: "MP4" },
@@ -997,6 +998,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
               )}
             </div>
           )}
+
+          {panel === "presets" && <PresetsPanel />}
         </div>
       </section>
 

@@ -25,7 +25,7 @@ const defaultConfig = VideoConfigSchema.parse({
 
 export type Missing = { surah: boolean; reciter: boolean };
 
-export type Panel = "ayat" | "recitation" | "look" | "background";
+export type Panel = "ayat" | "recitation" | "look" | "background" | "presets";
 
 /** The saved project the editor is working on. `saved` is its config as stored, to tell whether there are unsaved changes. */
 export type OpenProject = { id: string; title: string | null; saved: VideoConfig };
