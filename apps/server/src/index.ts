@@ -55,7 +55,8 @@ import { SeriesService } from "./series.js";
 import { buildProps, firstFrameJpeg, getServeUrl, renderJob } from "./render.js";
 import { savedRoutes } from "./savedRoutes.js";
 import { DbStore, type ApiKeys } from "./stores.js";
-import { accessToken, connectTokens, consentUrl, newState, setThumbnail, uploadVideo, type StoredTokens } from "./youtube.js";
+import { connectTokens, consentUrl, newState, setThumbnail, uploadVideo } from "./youtube.js";
+import { YoutubeSession } from "./youtubeSession.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = loadEnv();
@@ -99,7 +100,7 @@ function googleClient() {
     : null;
 }
 
-const youtubeTokens = () => store.getJson<StoredTokens>("google_tokens");
+const youtube = new YoutubeSession(store, googleClient);
 
 function resolver() {
   return createResolver({ cache, qf: qfCreds(), dataDir: env.dataDir });
@@ -188,6 +189,11 @@ if (env.CACHE_MAX_GB) {
   const maxBytes = env.CACHE_MAX_GB * 1024 ** 3;
   setInterval(() => void evictLru(cache, maxBytes), 600_000).unref();
 }
+if (env.storageMode === "db") {
+  // Renewing early shows an ended Google sign-in in Settings before anyone tries to publish.
+  void youtube.check();
+  setInterval(() => void youtube.check(), 12 * 3600_000).unref();
+}
 
 const app = express();
 app.set("trust proxy", "loopback");
@@ -221,14 +227,17 @@ app.get("/openapi.json", (_req, res) => res.json(openApiSpec(env.PUBLIC_URL)));
 app.get(
   "/api/config",
   handle(async (_req, res) => {
+    const yt = youtube.status();
     res.json({
       appMode: env.APP_MODE,
       storageMode: env.storageMode,
       showDownloads: env.showDownloads,
       hasPassword: Boolean(env.APP_PASSWORD),
       qfConnected: Boolean(qfCreds()),
-      youtubeConnected: Boolean(googleClient() && youtubeTokens()?.refreshToken),
-      youtubeChannel: youtubeTokens()?.channel ?? null,
+      youtubeConnected: yt.connected,
+      youtubeChannel: yt.channel,
+      youtubeExpired: yt.expired,
+      youtubeExpiresAt: yt.expiresAt,
       publicUrl: env.PUBLIC_URL,
       capabilities: await resolver().capabilities(),
       limits: {
@@ -692,16 +701,12 @@ app.post(
     const body = z
       .object({ jobId: z.string().min(1), at: z.number().min(0).max(6 * 60 * 60).optional() })
       .parse(req.body ?? {});
-    const client = googleClient();
-    const stored = youtubeTokens();
-    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
+    const token = await youtube.token();
     const found = finishedMp4(body.jobId);
     if ("error" in found) throw new Error(found.error);
     const row = db.listUploads([body.jobId]).find((u) => u.platform === "youtube" && u.url);
     const videoId = row?.url ? youtubeVideoId(row.url) : undefined;
     if (!videoId) throw new Error("That video is not on the channel yet — publish it first");
-    const { token, stored: refreshed } = await accessToken(client, stored);
-    store.setJson("google_tokens", refreshed);
     const at = body.at ?? (await thumbnailAt(found.job.config));
     logYtUsage({ kind: "thumbnail", units: YT_THUMBNAIL_UNITS, jobId: body.jobId });
     const result = await applyThumbnail(token, videoId, found.file, at);
@@ -729,17 +734,13 @@ app.post(
         thumbnailAt: z.number().min(0).max(6 * 60 * 60).optional(),
       })
       .parse(req.body ?? {});
-    const client = googleClient();
-    const stored = youtubeTokens();
-    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
     const job = queue.get(body.jobId);
     const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
     if (!job || !file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
+    // A failed sign-in is the caller's to fix, so it is raised before any progress entry exists.
+    const token = await youtube.token();
     const entry: YoutubeUploadProgress = { progress: 0, done: false };
     youtubeUploads.set(body.jobId, entry);
-    // A token refresh is quick and its failure is the caller's to fix; the upload itself is not.
-    const { token, stored: refreshed } = await accessToken(client, stored);
-    store.setJson("google_tokens", refreshed);
 
     // The upload lasts as long as the video takes to send, so answer now and let the sheet follow the
     // progress map. A reload, a sleeping laptop or a dropped socket no longer interrupts the upload.

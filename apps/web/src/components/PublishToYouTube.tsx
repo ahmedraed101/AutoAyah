@@ -52,7 +52,7 @@ type Draft = {
  */
 export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone?: () => void; youtubeUrl?: string }) {
   const { t } = useTranslation();
-  const { appConfig } = useEditor();
+  const { appConfig, setAppConfig } = useEditor();
   const caption = useCaption(job.config);
   const upload = useUploadState(job.id);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -99,6 +99,12 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
     }
   }, [upload?.done, upload?.url, onDone]);
 
+  // A failed upload may mean Google ended the sign-in: re-read the config so the button can offer a reconnect.
+  useEffect(() => {
+    if (!upload?.error) return;
+    void api.config().then(setAppConfig).catch(() => undefined);
+  }, [upload?.error, setAppConfig]);
+
   // The frame the sheet opens on is the app's own "jump to the first ayah" — asked of the server, so the
   // preview and the upload can never disagree about it.
   useEffect(() => {
@@ -134,11 +140,19 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
     };
   }, [open]);
 
-  if (!appConfig?.youtubeConnected)
+  // An open sheet stays up even if the refreshed config says the sign-in ended, so its error is not lost.
+  if (!appConfig || (!appConfig.youtubeConnected && !open))
     return (
-      <Link to="/settings" className="btn btn-quiet">
-        {t("youtubeConnect")}
-      </Link>
+      <>
+        <Link to="/settings" className="btn btn-quiet">
+          {appConfig?.youtubeExpired ? t("youtubeReconnect") : t("youtubeConnect")}
+        </Link>
+        {upload?.error ? (
+          <p className="notice error" aria-live="polite">
+            {humanUploadError(upload.error)}
+          </p>
+        ) : null}
+      </>
     );
 
   if (uploading)
@@ -183,7 +197,10 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
         setFixed(true);
         onDone?.();
       })
-      .catch((e: Error) => setFixError(e.message))
+      .catch((e: Error) => {
+        setFixError(e.message);
+        void api.config().then(setAppConfig).catch(() => undefined);
+      })
       .finally(() => setFixing(false));
   };
 

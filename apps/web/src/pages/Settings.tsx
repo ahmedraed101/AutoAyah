@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { api, type StorageInfo } from "../api";
 import { browserStore } from "../browserStore";
 import { askConfirm } from "../components/Feedback";
+import { Icon } from "../components/Icon";
+import { callbackUrl, parseGoogleClient } from "../googleClient";
 import { useEditor } from "../store";
 
 const EMPTY = {
@@ -82,9 +84,11 @@ function StorageRow({
 }
 
 export function Settings() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { appConfig, setAppConfig } = useEditor();
   const browser = appConfig?.storageMode === "browser";
+  /** When Google ends the connected sign-in, if it said so. */
+  const expiresOn = appConfig?.youtubeConnected ? appConfig.youtubeExpiresAt : undefined;
   const [keys, setKeys] = useState(EMPTY);
   const [savedKeys, setSavedKeys] = useState<Partial<Record<KeyName, boolean>>>({});
   const [status, setStatus] = useState<string>();
@@ -162,6 +166,27 @@ export function Settings() {
     setYtMsg(undefined);
   };
 
+  /** Saves the Client ID and secret from Google's downloaded file, without showing them. */
+  const onGoogleFile = async (file: File) => {
+    try {
+      const parsed = parseGoogleClient(await file.text());
+      if (!parsed) {
+        setYtMsg(t("googleFileInvalid"));
+        return;
+      }
+      await api.saveKeys({ googleClientId: parsed.clientId, googleClientSecret: parsed.clientSecret });
+      setKeys((s) => ({ ...s, googleClientId: "", googleClientSecret: "" }));
+      await loadStatus();
+      const config = await api.config();
+      setAppConfig(config);
+      setStatus(t("googleFileSaved"));
+      const redirect = callbackUrl(config.publicUrl);
+      setYtMsg(parsed.redirectUris.includes(redirect) ? undefined : t("googleRedirectMissing", { url: redirect }));
+    } catch (e) {
+      setYtMsg((e as Error).message);
+    }
+  };
+
   const field = (k: KeyName, label: string, secret = true, hint?: ReactNode) => (
     <div key={k} className="key-row">
       <label className="field">
@@ -232,6 +257,7 @@ export function Settings() {
         <h2>
           {t("youtube")}
           {appConfig?.youtubeConnected ? <span className="pill ok">{t("connected")}</span> : null}
+          {appConfig?.youtubeExpired ? <span className="pill">{t("youtubeExpiredPill")}</span> : null}
         </h2>
         <p className="page-intro">
           {appConfig?.youtubeChannel ? t("connectedAs", { channel: appConfig.youtubeChannel }) : t("youtubeIntro")}
@@ -240,18 +266,50 @@ export function Settings() {
           <p className="page-intro">{t("youtubeNeedsServer")}</p>
         ) : (
           <>
+            {appConfig?.youtubeExpired ? <p className="notice error">{t("youtubeExpired")}</p> : null}
+            {expiresOn ? (
+              <p className="notice">
+                {t("youtubeExpiresOn", { date: new Date(expiresOn).toLocaleDateString(i18n.language.startsWith("ar") ? "ar-EG" : "en") })}
+              </p>
+            ) : null}
+            {appConfig?.youtubeExpired || expiresOn ? <p className="field-hint">{t("youtubeKeepSignedIn")}</p> : null}
+            <p className="field-hint">{t("googleFileHint")}</p>
+            <label className="btn btn-quiet">
+              <Icon name="upload" size={18} />
+              {t("uploadGoogleFile")}
+              <input
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) void onGoogleFile(f);
+                }}
+              />
+            </label>
             <div className="fields">
               {field("googleClientId", "Client ID", false, <KeyLink href="https://console.cloud.google.com/apis/credentials" text={t("googleConsoleHint")} />)}
               {field("googleClientSecret", "Client Secret")}
             </div>
             <p className="field-hint" dir="ltr">
-              {t("redirectUri")}: {appConfig?.publicUrl}/api/youtube/callback
+              {t("redirectUri")}: {callbackUrl(appConfig?.publicUrl ?? "")}
             </p>
             <div className="btn-row">
-              {appConfig?.youtubeConnected ? (
-                <button type="button" className="btn btn-quiet danger" onClick={() => void disconnectYouTube().catch((e: Error) => setYtMsg(e.message))}>
-                  {t("disconnect")}
-                </button>
+              {appConfig?.youtubeConnected || appConfig?.youtubeExpired ? (
+                <>
+                  <button
+                    type="button"
+                    className={`btn ${appConfig?.youtubeExpired ? "btn-primary" : "btn-quiet"}`}
+                    disabled={!savedKeys.googleClientId || !savedKeys.googleClientSecret}
+                    onClick={() => (window.location.href = "/api/youtube/connect")}
+                  >
+                    {t("youtubeReconnect")}
+                  </button>
+                  <button type="button" className="btn btn-quiet danger" onClick={() => void disconnectYouTube().catch((e: Error) => setYtMsg(e.message))}>
+                    {t("disconnect")}
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"

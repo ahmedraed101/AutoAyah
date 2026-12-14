@@ -229,6 +229,10 @@ export const AppConfigSchema = z.object({
   youtubeConnected: z.boolean(),
   /** Channel title of the connected account, when there is one. */
   youtubeChannel: z.string().nullable().optional(),
+  /** Google ended the sign-in; uploads need the user to connect again. */
+  youtubeExpired: z.boolean().optional(),
+  /** When Google will end the sign-in (ISO), if it said so. */
+  youtubeExpiresAt: z.string().nullable().optional(),
   publicUrl: z.string(),
   capabilities: z.object({
     wordTimings: z.boolean(),

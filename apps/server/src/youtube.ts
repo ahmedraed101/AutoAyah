@@ -17,7 +17,18 @@ export type StoredTokens = {
   expiresAt?: number;
   /** Channel title, for the "Connected as" label. */
   channel?: string;
+  /** Client the sign-in belongs to; a sign-in made with another client does not count. */
+  clientId?: string;
+  /** Epoch ms when Google ends the refresh token, only when Google says it does. */
+  refreshExpiresAt?: number;
+  /** Set once Google refused the refresh token. */
+  expired?: boolean;
 };
+
+export const SIGN_IN_EXPIRED = "The YouTube sign-in has expired — connect YouTube again in Settings";
+
+/** Google refused the refresh token: the user has to connect again. */
+export class SignInExpiredError extends Error {}
 
 export const redirectUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, "")}/api/youtube/callback`;
 
@@ -40,7 +51,14 @@ export function consentUrl(client: GoogleClient, publicUrl: string, state: strin
   return `${GOOGLE_AUTH_URL}?${params}`;
 }
 
-type TokenResponse = { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
+type TokenResponse = {
+  access_token?: string;
+  refresh_token?: string;
+  refresh_token_expires_in?: number;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+};
 
 async function postTokens(body: Record<string, string>): Promise<TokenResponse> {
   const res = await fetch(GOOGLE_TOKEN_URL, {
@@ -50,7 +68,10 @@ async function postTokens(body: Record<string, string>): Promise<TokenResponse> 
     signal: AbortSignal.timeout(30_000),
   });
   const data = (await res.json().catch(() => ({}))) as TokenResponse;
-  if (!res.ok) throw new Error(`Google sign-in failed: ${data.error_description ?? data.error ?? `HTTP ${res.status}`}`);
+  if (!res.ok) {
+    if (data.error === "invalid_grant" && body.grant_type === "refresh_token") throw new SignInExpiredError(SIGN_IN_EXPIRED);
+    throw new Error(`Google sign-in failed: ${data.error_description ?? data.error ?? `HTTP ${res.status}`}`);
+  }
   return data;
 }
 
@@ -69,7 +90,15 @@ export async function connectTokens(client: GoogleClient, publicUrl: string, cod
   // Half-connected tokens are worse than a failed connect: the upload would 403 later with no hint why.
   const channel = await channelOf(data.access_token);
   if (!channel) throw new Error("That Google account has no YouTube channel — connect again and pick a channel");
-  return { refreshToken: data.refresh_token, accessToken: data.access_token, expiresAt: expiry(data.expires_in), channel };
+  const refreshSeconds = data.refresh_token_expires_in;
+  return {
+    refreshToken: data.refresh_token,
+    accessToken: data.access_token,
+    expiresAt: expiry(data.expires_in),
+    channel,
+    clientId: client.clientId,
+    ...(typeof refreshSeconds === "number" && refreshSeconds > 0 ? { refreshExpiresAt: Date.now() + refreshSeconds * 1000 } : {}),
+  };
 }
 
 /** A valid access token; the stored one is refreshed (and written back) when it has run out. */
