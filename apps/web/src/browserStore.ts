@@ -33,10 +33,11 @@ export const browserStore = {
   async listProjects(): Promise<Project[]> {
     return db.projects.orderBy("updatedAt").reverse().toArray();
   },
-  /** With the id of an existing project, updates it; otherwise creates a new one. An omitted title is left as it was. */
+  /** Without an id, creates a project; with the id of an existing one, updates it. An unknown id throws, like the server's 404. An omitted title is left as it was. */
   async saveProject(input: { id?: string; title?: string | null; config: VideoConfig }): Promise<Project> {
     const now = new Date().toISOString();
     const existing = input.id ? await db.projects.get(input.id) : undefined;
+    if (input.id && !existing) throw new Error("Project not found");
     return this.putProject({
       id: existing?.id ?? crypto.randomUUID(),
       name: projectName(input.config),
@@ -62,7 +63,11 @@ export const browserStore = {
   },
   async listPresets(): Promise<Preset[]> {
     const rows = await db.presets.orderBy("createdAt").toArray();
-    return rows.filter((p) => PresetSchema.safeParse(p).success);
+    return rows.filter((p) => {
+      const ok = PresetSchema.safeParse(p).success;
+      if (!ok) console.warn("[presets] skipped unreadable preset", p.id);
+      return ok;
+    });
   },
   async createPreset(input: { name: string; settings: PresetSettings; isDefault?: boolean }): Promise<Preset> {
     const now = new Date().toISOString();

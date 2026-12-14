@@ -266,7 +266,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const totalSeconds = slides?.reduce((sum, s) => sum + s.durationInSeconds, 0) ?? 0;
 
   const name = projectName(config);
-  const dirty = isDirty({ config, missing, project });
+  const dirty = isDirty({ config, project });
   const multiSurah = spansSurahs(config);
   const division = divisionTitle(config);
   const slideRef = (s: { ayah: { surah?: number; number: number } }) => ({ surah: s.ayah.surah ?? config.surah, ayah: s.ayah.number });
@@ -330,7 +330,9 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       }
       showToast(t("projectUpdated", { name: projectLabel(p, surahs, lang) }), {
         undo: async () => {
-          await items.putProject(before);
+          const latest = (await items.listProjects()).find((x) => x.id === open.id);
+          if (!latest) return;
+          await items.putProject({ ...before, title: latest.title });
           const now = editorStore.getState();
           const cur = now.project;
           if (cur?.id === open.id) now.setProject({ ...cur, saved: open.saved });
@@ -349,8 +351,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   };
 
   const saveNamed = async (title: string) => {
-    const p = await items.saveProject({ title, config });
-    setProject({ id: p.id, title: p.title ?? null, saved: config });
+    const before = editorStore.getState();
+    const p = await items.saveProject({ title, config: before.config });
+    const now = editorStore.getState();
+    // Another video may have been opened while this one was saving.
+    if (now.config === before.config && now.project?.id === before.project?.id) {
+      setProject({ id: p.id, title: p.title ?? null, saved: before.config });
+    }
     showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
   };
 

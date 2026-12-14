@@ -7,15 +7,11 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import multer from "multer";
-import { ZodError, z } from "zod";
+import { z } from "zod";
 import {
   MediaRefSchema,
   PlatformIdSchema,
-  PresetSchema,
-  PresetSettingsSchema,
-  ProjectSchema,
   SeriesInputSchema,
-  TitleSchema,
   UnitSelectSchema,
   UploadInputSchema,
   VideoConfigSchema,
@@ -23,7 +19,6 @@ import {
   clipSegments,
   renderFileName,
   type Job,
-  type Project,
   type VideoConfig,
 } from "@autoayah/core";
 import { restFrame } from "@autoayah/templates";
@@ -51,12 +46,14 @@ import { authMiddleware, authStatus, loginHandler } from "./auth.js";
 import { openDb } from "./db/index.js";
 import { DownloadManager, DownloadRequestSchema } from "./downloads.js";
 import { LEGACY_DEFAULT_SECRET, loadEnv } from "./env.js";
+import { errorMessage, handle, notFound } from "./http.js";
 import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, backgroundKey, previewKey } from "./media-library.js";
 import { mountMcp } from "./mcp.js";
 import { openApiSpec } from "./openapi.js";
 import { isTerminal, RenderQueue } from "./queue.js";
 import { SeriesService } from "./series.js";
 import { buildProps, firstFrameJpeg, getServeUrl, renderJob } from "./render.js";
+import { savedRoutes } from "./savedRoutes.js";
 import { DbStore, type ApiKeys } from "./stores.js";
 import { accessToken, connectTokens, consentUrl, newState, setThumbnail, uploadVideo, type StoredTokens } from "./youtube.js";
 
@@ -214,21 +211,6 @@ const upload = multer({
   fileFilter: (_req, file, cb) => cb(null, file.mimetype in UPLOAD_TYPES),
 });
 
-function errorMessage(e: unknown): string {
-  if (e instanceof ZodError) return e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-  return (e as Error).message ?? String(e);
-}
-
-const handle =
-  (fn: (req: express.Request, res: express.Response) => Promise<unknown>) =>
-  (req: express.Request, res: express.Response) =>
-    fn(req, res).catch((e: unknown) => {
-      console.error(req.method, req.url, e);
-      if (!res.headersSent) res.status(400).json({ error: errorMessage(e) });
-    });
-
-const notFound = (res: express.Response) => void res.status(404).json({ error: "not found" });
-
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/auth/status", authStatus(env));
 app.post("/api/auth/login", loginHandler(env));
@@ -271,6 +253,7 @@ app.get(
       renders: done.length,
       renderBytes,
       projects: store.listProjects().length,
+      presets: store.countPresets(),
       series: seriesService.list().length,
       cacheEntries: (await cache.list()).length,
       cacheBytes: await cache.totalBytes(),
@@ -370,87 +353,7 @@ const requireDbStorage = (res: express.Response) => {
   res.status(400).json({ error: "Projects and keys are stored in the browser in hosted mode" });
   return false;
 };
-app.get("/api/projects", (_req, res) => {
-  if (requireDbStorage(res)) res.json(store.listProjects());
-});
-app.post(
-  "/api/projects",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    const config = VideoConfigSchema.parse(req.body?.config ?? {});
-    const id = typeof req.body?.id === "string" && req.body.id ? req.body.id : undefined;
-    const title = TitleSchema.nullable().optional().parse(req.body?.title);
-    res.json(store.saveProject({ id, title, config }));
-  }),
-);
-app.put(
-  "/api/projects/:id",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    // Stored configs may predate today's schema; the editor validates on open.
-    const project = ProjectSchema.extend({ config: z.record(z.string(), z.unknown()) }).parse(req.body) as Project;
-    if (project.id !== req.params.id) throw new Error("project id does not match the URL");
-    res.json(store.putProject(project));
-  }),
-);
-app.patch(
-  "/api/projects/:id",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    const { title } = z.object({ title: TitleSchema.nullable() }).parse(req.body ?? {});
-    const project = store.renameProject(req.params.id as string, title);
-    if (!project) return notFound(res);
-    res.json(project);
-  }),
-);
-app.delete("/api/projects/:id", (req, res) => {
-  if (!requireDbStorage(res)) return;
-  store.deleteProject(req.params.id);
-  res.json({ ok: true });
-});
-app.get(
-  "/api/presets",
-  handle(async (_req, res) => {
-    if (!requireDbStorage(res)) return;
-    res.json(store.listPresets());
-  }),
-);
-app.post(
-  "/api/presets",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    const body = z
-      .object({ name: TitleSchema, settings: PresetSettingsSchema, isDefault: z.boolean().optional() })
-      .parse(req.body ?? {});
-    res.json(store.createPreset(body));
-  }),
-);
-app.put(
-  "/api/presets/:id",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    const preset = PresetSchema.parse(req.body);
-    if (preset.id !== req.params.id) throw new Error("preset id does not match the URL");
-    res.json(store.putPreset(preset));
-  }),
-);
-app.delete(
-  "/api/presets/:id",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    store.deletePreset(req.params.id as string);
-    res.json({ ok: true });
-  }),
-);
-app.post(
-  "/api/projects/clear",
-  handle(async (_req, res) => {
-    if (!requireDbStorage(res)) return;
-    const projects = store.listProjects();
-    for (const p of projects) store.deleteProject(p.id);
-    res.json({ removed: projects.length });
-  }),
-);
+app.use(savedRoutes(store, requireDbStorage));
 
 // Automation series, the tracker, and upload ticks. Jobs stay in the render queue; deleting a series does not delete them.
 app.get("/api/series", (_req, res) => {

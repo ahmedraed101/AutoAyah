@@ -157,7 +157,7 @@ export function Renders() {
   /** Deletes exactly the renders the dialog counted, even if the selection changes while it is open. */
   const bulkDelete = async () => {
     const targets = selected;
-    if (!(await askConfirm({ title: t("confirmDeleteVideos", { n: targets.length }), text: t("cannotUndo"), action: t("delete") }))) return;
+    if (!(await askConfirm({ title: t("confirmDeleteVideos", { count: targets.length }), text: t("cannotUndo"), action: t("delete") }))) return;
     await bulk((job) => api.deleteJob(job.id), targets);
   };
   const bulkDownload = () => {

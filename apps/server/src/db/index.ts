@@ -276,6 +276,15 @@ export class Db {
     this.raw.prepare("DELETE FROM presets WHERE id = ?").run(id);
   }
 
+  clearPresets(): number {
+    return Number(this.raw.prepare("DELETE FROM presets").run().changes);
+  }
+
+  countPresets(): number {
+    const row = this.raw.prepare("SELECT COUNT(*) AS n FROM presets").get() as { n: number };
+    return row.n;
+  }
+
   // Secrets
   getSecret(key: string): SecretRow | undefined {
     return this.raw.prepare("SELECT * FROM secrets WHERE key = ?").get(key) as SecretRow | undefined;

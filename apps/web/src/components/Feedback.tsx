@@ -2,11 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
 
-type Toast = { id: number; text: string; error: boolean; undo?: () => void | Promise<unknown> };
+type Toast = { id: number; text: string; error: boolean; undo?: () => void | Promise<unknown>; owner?: unknown };
 type Ask = { id: number; title: string; text?: string; action: string; resolve: (ok: boolean) => void };
 
 const useFeedback = create<{ toasts: Toast[]; ask?: Ask }>(() => ({ toasts: [] }));
 let nextId = 0;
+const isApple = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Opens a native dialog on mount and closes it on unmount; `showModal` gives focus trapping and Escape. */
 export function useModal() {
@@ -19,10 +20,22 @@ export function useModal() {
   return ref;
 }
 
-/** A new toast drops the ones without Undo; toasts with Undo stay, so one Undo never removes another. Keeps the last three. */
-export function showToast(text: string, options: { undo?: () => void | Promise<unknown>; error?: boolean } = {}) {
-  const toast: Toast = { id: ++nextId, text, error: options.error ?? false, undo: options.undo };
-  useFeedback.setState((s) => ({ toasts: [...s.toasts.filter((t) => t.undo !== undefined), toast].slice(-3) }));
+/** A new toast drops the plain ones; toasts with Undo or an error stay. Undo toasts have their own limit, so messages never push one out. */
+export function showToast(
+  text: string,
+  options: { undo?: () => void | Promise<unknown>; error?: boolean; owner?: unknown } = {},
+) {
+  const toast: Toast = { id: ++nextId, text, error: options.error ?? false, undo: options.undo, owner: options.owner };
+  useFeedback.setState((s) => {
+    const all = [...s.toasts.filter((t) => t.undo !== undefined || t.error), toast];
+    const keep = new Set([...all.filter((t) => t.undo).slice(-3), ...all.filter((t) => !t.undo).slice(-2)]);
+    return { toasts: all.filter((t) => keep.has(t)) };
+  });
+}
+
+/** For toasts whose Undo stops making sense, e.g. after another series is selected. */
+export function dismissToasts(owner: unknown) {
+  useFeedback.setState((s) => ({ toasts: s.toasts.filter((t) => t.owner === undefined || t.owner !== owner) }));
 }
 
 /** A second call resolves the first one with `false`. */
@@ -42,7 +55,7 @@ function settleAsk(ask: Ask, ok: boolean) {
   ask.resolve(ok);
 }
 
-function ToastView({ toast }: { toast: Toast }) {
+function ToastView({ toast, newest }: { toast: Toast; newest: boolean }) {
   const { t } = useTranslation();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -77,8 +90,19 @@ function ToastView({ toast }: { toast: Toast }) {
     >
       <span>{toast.text}</span>
       {toast.undo ? (
-        <button type="button" className="btn btn-quiet" onClick={() => void undo(toast.undo!)}>
+        <button
+          type="button"
+          className="btn btn-quiet"
+          data-newest-undo={newest ? "" : undefined}
+          aria-keyshortcuts={newest ? "Alt+U" : undefined}
+          onClick={() => void undo(toast.undo!)}
+        >
           {t("undo")}
+          {newest ? (
+            <kbd className="toast-key" aria-hidden="true">
+              {isApple ? "⌥U" : "Alt+U"}
+            </kbd>
+          ) : null}
         </button>
       ) : null}
     </div>
@@ -125,11 +149,26 @@ function ConfirmDialog({ ask }: { ask: Ask }) {
 export function FeedbackHost() {
   const toasts = useFeedback((s) => s.toasts);
   const ask = useFeedback((s) => s.ask);
+  const newestUndo = [...toasts].reverse().find((t) => t.undo !== undefined)?.id;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.code !== "KeyU") return;
+      if (document.querySelector("dialog[open]")) return;
+      const button = document.querySelector<HTMLButtonElement>("[data-newest-undo]");
+      if (!button) return;
+      e.preventDefault();
+      button.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <>
       <div className="toast-region" role="status">
         {toasts.map((toast) => (
-          <ToastView key={toast.id} toast={toast} />
+          <ToastView key={toast.id} toast={toast} newest={toast.id === newestUndo} />
         ))}
       </div>
       {ask ? <ConfirmDialog key={ask.id} ask={ask} /> : null}

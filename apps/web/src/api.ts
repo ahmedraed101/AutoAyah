@@ -50,6 +50,7 @@ export type StorageInfo = {
   renders: number;
   renderBytes: number;
   projects: number;
+  presets: number;
   series: number;
   cacheEntries: number;
   cacheBytes: number;
@@ -192,6 +193,7 @@ export const api = {
   storage: () => json<StorageInfo>("/api/storage"),
   clearRenders: () => json<{ removed: number }>("/api/jobs/clear", { method: "POST", body: JSON.stringify({}) }),
   clearProjects: () => json<{ removed: number }>("/api/projects/clear", { method: "POST", body: JSON.stringify({}) }),
+  clearPresets: () => json<{ removed: number }>("/api/presets/clear", { method: "POST", body: JSON.stringify({}) }),
   clearSeries: () => json<{ removed: number }>("/api/series/clear", { method: "POST", body: JSON.stringify({}) }),
   clearLibrary: () => json<{ removed: number; importsKept: number }>("/api/library/clear", { method: "POST", body: JSON.stringify({}) }),
 };

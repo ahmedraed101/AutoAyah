@@ -8,11 +8,13 @@ type NameDialogProps = {
   initial?: string;
   action: string;
   checkbox?: string;
+  /** Lets the name be left empty; `onSubmit` then gets "". */
+  allowEmpty?: boolean;
   onSubmit: (name: string, checked: boolean) => Promise<unknown>;
   onClose: () => void;
 };
 
-export function NameDialog({ title, label, initial = "", action, checkbox, onSubmit, onClose }: NameDialogProps) {
+export function NameDialog({ title, label, initial = "", action, checkbox, allowEmpty, onSubmit, onClose }: NameDialogProps) {
   const { t } = useTranslation();
   const ref = useModal();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -23,6 +25,7 @@ export function NameDialog({ title, label, initial = "", action, checkbox, onSub
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const trimmed = name.trim();
+  const blocked = !allowEmpty && !trimmed;
 
   useEffect(() => {
     inputRef.current?.select();
@@ -31,7 +34,7 @@ export function NameDialog({ title, label, initial = "", action, checkbox, onSub
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     e.stopPropagation();
-    if (!trimmed || busy) return;
+    if (blocked || busy) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -51,7 +54,13 @@ export function NameDialog({ title, label, initial = "", action, checkbox, onSub
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        if (!busy) onClose();
+      }}
+      onClose={(e) => {
+        // StrictMode closes and reopens the dialog on mount.
+        if (e.currentTarget.open) return;
+        if (busy) e.currentTarget.showModal();
+        else onClose();
       }}
     >
       <form className="modal-body" onSubmit={(e) => void submit(e)}>
@@ -78,10 +87,10 @@ export function NameDialog({ title, label, initial = "", action, checkbox, onSub
         ) : null}
         {error ? <p className="notice error">{error}</p> : null}
         <div className="modal-actions">
-          <button type="button" className="btn btn-quiet" onClick={onClose}>
+          <button type="button" className="btn btn-quiet" disabled={busy} onClick={onClose}>
             {t("cancel")}
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!trimmed || busy}>
+          <button type="submit" className="btn btn-primary" disabled={blocked || busy}>
             {action}
           </button>
         </div>

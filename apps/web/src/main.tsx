@@ -17,7 +17,7 @@ import { Renders } from "./pages/Renders";
 import { Settings } from "./pages/Settings";
 import { Tracker } from "./pages/Tracker";
 import { defaultPreset } from "./savedItems";
-import { editorStore, hadDraft, useEditor } from "./store";
+import { editorStore, hadDraft, hasUnsavedWork, takeSnapshot, useEditor } from "./store";
 
 /** Loads the app config and, for a fresh editor, the default preset. Failures are logged so the app still opens. */
 async function loadApp() {
@@ -29,9 +29,9 @@ async function loadApp() {
       console.error(e);
       return undefined;
     });
-    const { missing, newVideo } = editorStore.getState();
+    const state = editorStore.getState();
     // The editor may already be in use by the time the presets arrive.
-    if (fallback && missing.surah && missing.reciter) newVideo(fallback.settings);
+    if (fallback && !state.project && !hasUnsavedWork(takeSnapshot(state))) state.newVideo(fallback.settings);
   } catch (e) {
     console.error(e);
   }

@@ -99,6 +99,7 @@ const en = {
   storageIntro: "Bulk cleanup of everything AutoAyah has stored on this server. Every action asks before it deletes.",
   finishedRenders: "Finished renders",
   savedProjects: "Saved projects",
+  savedPresets: "Saved presets",
   downloadedContent: "Downloaded content",
   cleared: "Removed {{n}}.",
   storageImportsHint: "QUL files you imported stay.",
@@ -306,7 +307,10 @@ const en = {
   presetDeleted: "Deleted preset “{{name}}”",
   noOptions: "Nothing matches",
   cannotUndo: "This can’t be undone.",
-  confirmDeleteVideos: "Delete {{n}} videos and their files?",
+  confirmDeleteVideos_one: "Delete 1 video and its files?",
+  confirmDeleteVideos_other: "Delete {{count}} videos and their files?",
+  actionOn: "{{action}}: {{name}}",
+  overAyahLimit: "{{n}} ayat selected. One video can hold at most {{max}}.",
   continueAction: "Continue",
   nothingSaved: "Nothing saved yet",
   nothingSavedHint: "Pick a reciter above and download a surah, or make a video — what it uses is saved here.",
@@ -459,7 +463,8 @@ const en = {
   platform_other: "Other",
 };
 
-type Dict = Record<keyof typeof en, string>;
+/** Arabic has more plural forms than English; these exist only in `ar`. */
+type Dict = Record<keyof typeof en, string> & Partial<Record<"confirmDeleteVideos_two" | "confirmDeleteVideos_few" | "confirmDeleteVideos_many", string>>;
 
 const ar: Dict = {
   brand: "أوتو آية",
@@ -559,6 +564,7 @@ const ar: Dict = {
   storageIntro: "تنظيف جماعي لكل ما خزّنه AutoAyah على هذا الخادم. كل عملية تطلب التأكيد قبل الحذف.",
   finishedRenders: "الفيديوهات المكتملة",
   savedProjects: "المشاريع المحفوظة",
+  savedPresets: "القوالب المحفوظة",
   downloadedContent: "المحتوى المحمّل",
   cleared: "تم حذف {{n}}.",
   storageImportsHint: "تبقى ملفات QUL التي استوردتها.",
@@ -766,7 +772,13 @@ const ar: Dict = {
   presetDeleted: "تم حذف القالب «{{name}}»",
   noOptions: "لا توجد نتائج",
   cannotUndo: "لا يمكن التراجع عن هذا.",
-  confirmDeleteVideos: "حذف {{n}} فيديو مع ملفاتها؟",
+  confirmDeleteVideos_one: "حذف فيديو واحد مع ملفاته؟",
+  confirmDeleteVideos_two: "حذف فيديوهين مع ملفاتهما؟",
+  confirmDeleteVideos_few: "حذف {{count}} فيديوهات مع ملفاتها؟",
+  confirmDeleteVideos_many: "حذف {{count}} فيديو مع ملفاتها؟",
+  confirmDeleteVideos_other: "حذف {{count}} فيديو مع ملفاتها؟",
+  actionOn: "{{action}}: {{name}}",
+  overAyahLimit: "اخترت {{n}} آية، والحد الأقصى للفيديو الواحد {{max}}.",
   continueAction: "متابعة",
   nothingSaved: "لا شيء محفوظ بعد",
   nothingSavedHint: "اختر قارئاً بالأعلى وحمّل سورة، أو أنشئ فيديو — وسيُحفظ ما يستخدمه هنا.",

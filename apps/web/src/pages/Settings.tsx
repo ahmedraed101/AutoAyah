@@ -304,6 +304,15 @@ export function Settings() {
             ) : null}
             {!browser ? (
               <StorageRow
+                label={t("savedPresets")}
+                count={storage.presets}
+                value={String(storage.presets)}
+                onConfirm={api.clearPresets}
+                onDone={(n) => void afterClear(n)}
+              />
+            ) : null}
+            {!browser ? (
+              <StorageRow
                 label={t("series")}
                 count={storage.series}
                 value={String(storage.series)}

@@ -41,11 +41,12 @@ Default: http://localhost:3737
 - GET /api/youtube/quota — { enabled, todayUnits, todayUploads, uploadsLeft, last24hUploads, resetsAt, limitHitAt? }:
   this server's own estimate of today's YouTube unit spend (1,600 per upload, 50 per thumbnail, 10,000/day, reset at
   midnight US Pacific) plus the last channel upload-limit refusal. Uploads made outside this server are not counted.
-- GET /api/storage — counts and disk sizes of finished renders, saved projects, series and the content cache
+- GET /api/storage — counts and disk sizes of finished renders, saved projects, presets, series and the content cache
 - POST /api/jobs/clear — delete every finished render job and its files (queued/rendering/failed stay)
+- GET /api/projects, POST /api/projects — { id?, title?, config }; with an id it updates that project (404 when it does not exist), without one it creates a new project; an omitted title is kept
 - POST /api/projects/clear — delete every saved project
-- PATCH /api/projects/:id — { title } rename (null clears it); PUT /api/projects/:id stores a project as given (Undo)
-- GET /api/presets, POST /api/presets — { name, settings, isDefault? }; settings carry no ayat; PUT /api/presets/:id and DELETE /api/presets/:id
+- PATCH /api/projects/:id — { title } rename (null clears it); PUT /api/projects/:id stores a project as given (Undo); DELETE /api/projects/:id
+- GET /api/presets, POST /api/presets — { name, settings, isDefault? }; settings carry no ayat; PUT /api/presets/:id and DELETE /api/presets/:id; POST /api/presets/clear — delete every preset
 - POST /api/series/clear — delete every series definition (the videos stay)
 - POST /api/library/clear — empty the content cache; QUL imports stay
 - POST /api/media/search — { query, kind: "image"|"video", page? } → people-free stock results + hasMore

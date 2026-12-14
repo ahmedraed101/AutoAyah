@@ -3,18 +3,22 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   PLATFORMS,
+  presetSettings,
   seriesUnits,
+  stableStringify,
   unitsToQueue,
   type BackgroundPlan,
   type PlatformId,
+  type PresetSettings,
   type Project,
   type Series,
+  type SeriesUnit,
   type SeriesUnitKind,
   type UnitSelect,
 } from "@autoayah/core";
 import { api, type MediaResult } from "../api";
 import { Field, Segmented } from "../components/controls";
-import { askConfirm } from "../components/Feedback";
+import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
@@ -69,6 +73,8 @@ function AutomationBody() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const loadedId = useRef<string | null>(null);
+  /** The first unit's range, re-applied after a reset since the plan effect only runs when the plan changes. */
+  const firstRange = useRef<SeriesUnit["range"] | undefined>(undefined);
 
   const reload = () => api.series().then(setSeries).catch((e: Error) => setError(e.message));
 
@@ -87,19 +93,34 @@ function AutomationBody() {
   }, [series, id]);
 
   useEffect(() => {
-    // A new series starts from the default preset; a series picked meanwhile keeps its own template.
+    // A new series starts clean, from the default preset when there is one.
     if (id) return;
+    const reset = (settings?: PresetSettings) => {
+      store.getState().newVideo(settings);
+      if (firstRange.current) store.getState().setConfig(firstRange.current);
+    };
+    reset();
+    setName("");
+    setBgMode("template");
+    const fresh = () => {
+      const { config, missing } = store.getState();
+      return stableStringify(presetSettings(config, !missing.reciter));
+    };
+    const before = fresh();
     let live = true;
     defaultPreset(appConfig?.storageMode)
       .then((fallback) => {
-        if (live && fallback && loadedId.current === null && store.getState().missing.reciter) store.getState().applyPreset(fallback.settings);
+        if (live && fallback && fresh() === before) reset(fallback.settings);
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [id]);
+
+  // Undo of an earlier series must not put its template into this one.
+  useEffect(() => () => dismissToasts(store), [id, store]);
 
   useEffect(() => {
     if (!id) {
@@ -160,6 +181,7 @@ function AutomationBody() {
 
   useEffect(() => {
     const first = plan.queue[0] ?? units[0];
+    firstRange.current = first?.range;
     if (first) store.getState().setConfig(first.range);
   }, [plan, units, store]);
 

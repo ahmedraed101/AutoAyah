@@ -71,6 +71,9 @@ export function RangePicker() {
 
   // A whole surah, capped at the most ayat one video may hold.
   const wholeSurahTo = (surah: number) => Math.min(ayahCount(surah), appConfig?.limits?.maxAyatPerVideo ?? Infinity);
+  const maxAyat = appConfig?.limits?.maxAyatPerVideo ?? null;
+  const ayatChosen = clipAyahCount(config);
+  const overLimit = !missing.surah && maxAyat !== null && ayatChosen > maxAyat;
 
   return (
     <>
@@ -124,6 +127,7 @@ export function RangePicker() {
           </Select>
         </Field>
       )}
+      {overLimit ? <p className="notice error">{t("overAyahLimit", { n: ayatChosen, max: maxAyat })}</p> : null}
     </>
   );
 }

@@ -7,5 +7,5 @@ import { takeSnapshot, type EditorState, type Snapshot } from "./store";
 export function undoTo(store: StoreApi<EditorState>, snapshot: Snapshot) {
   const now = takeSnapshot(store.getState());
   store.getState().restore(snapshot);
-  showToast(i18n.t("undone"), { undo: () => store.getState().restore(now) });
+  showToast(i18n.t("undone"), { owner: store, undo: () => store.getState().restore(now) });
 }

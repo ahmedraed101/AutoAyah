@@ -198,7 +198,9 @@ export function SearchSelect({
                       role="option"
                       aria-selected={o.value === value}
                       className={`search-option${i === current ? " is-active" : ""}`}
-                      onMouseEnter={() => setActive(i)}
+                      onMouseMove={() => {
+                        if (i !== current) setActive(i);
+                      }}
                       onClick={() => choose(o)}
                     >
                       {o.label}

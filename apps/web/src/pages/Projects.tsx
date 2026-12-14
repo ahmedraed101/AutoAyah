@@ -75,7 +75,7 @@ export function Projects() {
   };
 
   const rename = async (p: Project, title: string) => {
-    const updated = await store.renameProject(p.id, title);
+    const updated = await store.renameProject(p.id, title || null);
     const editor = editorStore.getState();
     const current = editor.project;
     if (current?.id === p.id) editor.setProject({ ...current, title: updated.title ?? null });
@@ -128,7 +128,13 @@ export function Projects() {
               <CaptionCopy config={p.config} />
             </div>
             <div className="list-actions">
-              <button type="button" className="btn btn-quiet" aria-label={t("rename")} title={t("rename")} onClick={() => setRenaming(p)}>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                aria-label={t("actionOn", { action: t("rename"), name: projectLabel(p, surahs, lang) })}
+                title={t("rename")}
+                onClick={() => setRenaming(p)}
+              >
                 <Icon name="pencil" size={18} />
                 <span className="label-wide">{t("rename")}</span>
               </button>
@@ -136,12 +142,17 @@ export function Projects() {
                 className="btn btn-quiet"
                 href={`data:application/json,${encodeURIComponent(browserStore.exportProject(p))}`}
                 download={`${p.name}.autoayah.json`}
-                aria-label={t("export")}
+                aria-label={t("actionOn", { action: t("export"), name: projectLabel(p, surahs, lang) })}
               >
                 <Icon name="download" size={18} />
                 <span className="label-wide">{t("export")}</span>
               </a>
-              <button type="button" className="btn btn-quiet danger" aria-label={t("delete")} onClick={() => void remove(p)}>
+              <button
+                type="button"
+                className="btn btn-quiet danger"
+                aria-label={t("actionOn", { action: t("delete"), name: projectLabel(p, surahs, lang) })}
+                onClick={() => void remove(p)}
+              >
                 <Icon name="trash" size={18} />
                 <span className="label-wide">{t("delete")}</span>
               </button>
@@ -166,6 +177,7 @@ export function Projects() {
           label={t("name")}
           initial={renaming.title ?? ""}
           action={t("rename")}
+          allowEmpty
           onSubmit={(name) => rename(renaming, name)}
           onClose={() => setRenaming(undefined)}
         />

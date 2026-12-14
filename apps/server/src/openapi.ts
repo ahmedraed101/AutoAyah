@@ -255,10 +255,36 @@ export function openApiSpec(publicUrl: string) {
         },
       },
       "/api/storage": {
-        get: { summary: "Counts and disk sizes of finished renders, saved projects, series and the content cache", responses: { "200": { description: "{ renders, renderBytes, projects, series, cacheEntries, cacheBytes }" } } },
+        get: {
+          summary: "Counts and disk sizes of finished renders, saved projects, presets, series and the content cache",
+          responses: { "200": { description: "{ renders, renderBytes, projects, presets, series, cacheEntries, cacheBytes }" } },
+        },
       },
       "/api/jobs/clear": {
         post: { summary: "Delete every finished render job and its output files (queued/rendering/failed stay)", responses: { "200": { description: "{ removed }" } } },
+      },
+      "/api/projects": {
+        get: { summary: "List saved projects, most recently changed first", responses: { "200": { description: "Projects" } } },
+        post: {
+          summary: "Create a project; with an id, update that project instead (404 when it does not exist). An omitted title is kept",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["config"],
+                  properties: {
+                    id: { type: "string" },
+                    title: { type: "string", nullable: true },
+                    config: { $ref: "#/components/schemas/VideoConfig" },
+                  },
+                },
+              },
+            },
+          },
+          responses: { "200": { description: "Project" }, "404": { description: "Not found" } },
+        },
       },
       "/api/projects/clear": {
         post: { summary: "Delete every saved project", responses: { "200": { description: "{ removed }" } } },
@@ -267,6 +293,7 @@ export function openApiSpec(publicUrl: string) {
         parameters: idParam,
         put: { summary: "Store a project exactly as given (Undo); the body id must match the path", responses: { "200": { description: "Project" } } },
         patch: { summary: "Rename a project; title null clears it", responses: { "200": { description: "Project" }, "404": { description: "Not found" } } },
+        delete: { summary: "Delete a saved project", responses: { "200": { description: "{ ok }" } } },
       },
       "/api/presets": {
         get: { summary: "List presets (name, isDefault, settings without ayat)", responses: { "200": { description: "Presets" } } },
@@ -276,6 +303,9 @@ export function openApiSpec(publicUrl: string) {
         parameters: idParam,
         put: { summary: "Store a preset exactly as given; the body id must match the path", responses: { "200": { description: "Preset" } } },
         delete: { summary: "Delete a preset", responses: { "200": { description: "{ ok }" } } },
+      },
+      "/api/presets/clear": {
+        post: { summary: "Delete every preset, unreadable ones included", responses: { "200": { description: "{ removed }" } } },
       },
       "/api/series/clear": {
         post: { summary: "Delete every series definition; the videos stay", responses: { "200": { description: "{ removed }" } } },

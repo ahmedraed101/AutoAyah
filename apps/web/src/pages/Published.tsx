@@ -116,7 +116,7 @@ function PublishedBody() {
   /** Deletes exactly the videos the dialog counted, even if the selection changes while it is open. */
   const bulkDelete = async () => {
     const ids = [...sel];
-    if (!(await askConfirm({ title: t("confirmDeleteVideos", { n: ids.length }), text: t("cannotUndo"), action: t("delete") }))) return;
+    if (!(await askConfirm({ title: t("confirmDeleteVideos", { count: ids.length }), text: t("cannotUndo"), action: t("delete") }))) return;
     setBulkBusy(true);
     setBulkError(undefined);
     try {

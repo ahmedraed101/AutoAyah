@@ -84,10 +84,14 @@ export class DbStore {
       try {
         raw = JSON.parse(row.settings_json);
       } catch {
+        console.warn(`[presets] skipped unreadable preset ${row.id}`);
         continue;
       }
       const settings = PresetSettingsSchema.safeParse(raw);
-      if (!settings.success) continue;
+      if (!settings.success) {
+        console.warn(`[presets] skipped unreadable preset ${row.id}`);
+        continue;
+      }
       presets.push(this.toPreset(row, settings.data));
     }
     return presets;
@@ -119,6 +123,15 @@ export class DbStore {
 
   deletePreset(id: string) {
     this.db.deletePreset(id);
+  }
+
+  /** Every preset, readable or not. Returns how many rows were removed. */
+  clearPresets(): number {
+    return this.db.clearPresets();
+  }
+
+  countPresets(): number {
+    return this.db.countPresets();
   }
 
   private toPreset(row: PresetRow, settings: PresetSettings): Preset {

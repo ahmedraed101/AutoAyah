@@ -15,7 +15,8 @@ export function PresetsPanel() {
   const { config, missing, appConfig, applyPreset } = editor;
   const scoped = useContext(EditorStoreContext) ?? editorStore;
   const items = savedItems(appConfig?.storageMode);
-  const [presets, setPresets] = useState<Preset[]>([]);
+  /** Undefined until the first load succeeds, so the empty hint never shows while loading or after a failed load. */
+  const [presets, setPresets] = useState<Preset[]>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const reloads = useRef(0);
@@ -61,7 +62,7 @@ export function PresetsPanel() {
       showToast(scoped.getState().configError ?? "", { error: true });
       return;
     }
-    showToast(t("presetApplied", { name: p.name }), { undo: () => undoTo(scoped, snapshot) });
+    showToast(t("presetApplied", { name: p.name }), { owner: scoped, undo: () => undoTo(scoped, snapshot) });
   };
 
   const saveNew = async (name: string, isDefault: boolean) => {
@@ -76,7 +77,8 @@ export function PresetsPanel() {
       await items.putPreset({ ...p, settings: presetSettings(config, !missing.reciter), updatedAt: new Date().toISOString() });
       showToast(t("presetUpdated", { name: p.name }), {
         undo: async () => {
-          await items.putPreset(p);
+          const now = (await items.listPresets()).find((x) => x.id === p.id);
+          if (now) await items.putPreset({ ...now, settings: p.settings, updatedAt: p.updatedAt });
           await reload();
         },
       });
@@ -94,7 +96,9 @@ export function PresetsPanel() {
       await items.deletePreset(p.id);
       showToast(t("presetDeleted", { name: p.name }), {
         undo: async () => {
-          await items.putPreset(p);
+          // Another preset may have become the default meanwhile.
+          const list = await items.listPresets();
+          await items.putPreset({ ...p, isDefault: p.isDefault && !list.some((x) => x.isDefault) });
           await reload();
         },
       });
@@ -108,7 +112,7 @@ export function PresetsPanel() {
         {t("savePreset")}
       </button>
       {error ? <p className="notice error">{error}</p> : null}
-      {presets.length ? (
+      {presets?.length ? (
         <ul className="preset-list">
           {presets.map((p) => {
             return (
@@ -118,7 +122,13 @@ export function PresetsPanel() {
                     {p.name}
                   </span>
                   {p.isDefault ? <span className="pill">{t("presetDefault")}</span> : null}
-                  <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => apply(p)}>
+                  <button
+                    type="button"
+                    className="btn btn-quiet btn-sm"
+                    aria-label={t("actionOn", { action: t("applyPreset"), name: p.name })}
+                    disabled={busy}
+                    onClick={() => apply(p)}
+                  >
                     {t("applyPreset")}
                   </button>
                 </div>
@@ -126,7 +136,7 @@ export function PresetsPanel() {
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={t("updatePreset")}
+                    aria-label={t("actionOn", { action: t("updatePreset"), name: p.name })}
                     title={t("updatePreset")}
                     disabled={busy}
                     onClick={() => void update(p)}
@@ -136,7 +146,7 @@ export function PresetsPanel() {
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={t("rename")}
+                    aria-label={t("actionOn", { action: t("rename"), name: p.name })}
                     title={t("rename")}
                     disabled={busy}
                     onClick={() => setRenaming(p)}
@@ -147,7 +157,7 @@ export function PresetsPanel() {
                     type="button"
                     className={p.isDefault ? "icon-btn is-on" : "icon-btn"}
                     aria-pressed={p.isDefault}
-                    aria-label={p.isDefault ? t("removeDefault") : t("makeDefault")}
+                    aria-label={t("actionOn", { action: p.isDefault ? t("removeDefault") : t("makeDefault"), name: p.name })}
                     title={p.isDefault ? t("removeDefault") : t("makeDefault")}
                     disabled={busy}
                     onClick={() => void toggleDefault(p)}
@@ -157,7 +167,7 @@ export function PresetsPanel() {
                   <button
                     type="button"
                     className="icon-btn danger"
-                    aria-label={t("delete")}
+                    aria-label={t("actionOn", { action: t("delete"), name: p.name })}
                     title={t("delete")}
                     disabled={busy}
                     onClick={() => void remove(p)}
@@ -169,9 +179,9 @@ export function PresetsPanel() {
             );
           })}
         </ul>
-      ) : (
+      ) : presets ? (
         <p className="field-hint">{t("noPresets")}</p>
-      )}
+      ) : null}
       {saving ? (
         <NameDialog
           title={t("savePreset")}

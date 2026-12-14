@@ -153,6 +153,19 @@ describe("DbStore presets", () => {
     expect(store.listPresets().map((p) => p.id)).toEqual([good.id]);
   });
 
+  it("counts and clears unreadable preset rows too", () => {
+    const db = openTestDb(makeDbPath());
+    const store = new DbStore(db, "test-secret");
+    store.createPreset({ name: "Good", settings });
+    db.raw
+      .prepare("INSERT INTO presets (id,name,settings_json,is_default,created_at,updated_at) VALUES (?,?,?,?,?,?)")
+      .run("broken", "Broken", "{oops", 0, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    expect(store.listPresets()).toHaveLength(1);
+    expect(store.countPresets()).toBe(2);
+    expect(store.clearPresets()).toBe(2);
+    expect(store.countPresets()).toBe(0);
+  });
+
   it("keeps only one default preset", () => {
     const store = makeStore();
     const a = store.createPreset({ name: "A", settings, isDefault: true });

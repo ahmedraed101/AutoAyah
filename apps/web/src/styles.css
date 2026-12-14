@@ -2652,6 +2652,23 @@ input[type="range"]::-moz-range-thumb {
   overflow-wrap: anywhere;
 }
 
+.toast-key {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  padding-inline: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  direction: ltr;
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toast-key {
+    display: inline-block;
+  }
+}
+
 .toast.is-error {
   color: var(--tomato);
   background: color-mix(in srgb, var(--tomato) 12%, var(--surface));

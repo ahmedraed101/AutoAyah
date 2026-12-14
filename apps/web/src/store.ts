@@ -27,6 +27,8 @@ export type Missing = { surah: boolean; reciter: boolean };
 
 export type Panel = "ayat" | "recitation" | "look" | "background" | "presets";
 
+type Start = Pick<State, "config" | "missing">;
+
 /** The saved project the editor is working on. `saved` is its config as stored, to tell whether there are unsaved changes. */
 export type OpenProject = { id: string; title: string | null; saved: VideoConfig };
 
@@ -37,6 +39,8 @@ type State = {
   /** Choices the user hasn't made yet: the surah gates the view, the reciter gates playing and rendering. */
   missing: Missing;
   project?: OpenProject;
+  /** What the editor opened with; only changes from it count as work. */
+  start: Start;
   appConfig?: AppConfig;
   theme: "dark" | "light";
   lang: "en" | "ar";
@@ -63,14 +67,17 @@ type State = {
 
 export type EditorState = State;
 
-export type Snapshot = Pick<State, "config" | "missing" | "project">;
+export type Snapshot = Pick<State, "config" | "missing" | "project" | "start">;
 
-export const takeSnapshot = (s: State): Snapshot => ({ config: s.config, missing: s.missing, project: s.project });
+export const takeSnapshot = (s: State): Snapshot => ({ config: s.config, missing: s.missing, project: s.project, start: s.start });
 
 const plain = (c: VideoConfig) => stableStringify(JSON.parse(JSON.stringify(c)));
-export const isDirty = (s: Snapshot) => s.project !== undefined && plain(s.project.saved) !== plain(s.config);
+export const isDirty = (s: Pick<Snapshot, "config" | "project">) => s.project !== undefined && plain(s.project.saved) !== plain(s.config);
 /** Work that would be lost if the editor were replaced. */
-export const hasUnsavedWork = (s: Snapshot) => (s.project ? isDirty(s) : !s.missing.surah);
+export const hasUnsavedWork = (s: Snapshot) =>
+  s.project
+    ? isDirty(s)
+    : s.missing.surah !== s.start.missing.surah || s.missing.reciter !== s.start.missing.reciter || plain(s.config) !== plain(s.start.config);
 
 /** Keep the ayah range valid while the user types: from ≤ to (within one surah), both ≥ 1. */
 function normalize(prev: VideoConfig, next: VideoConfig): VideoConfig {
@@ -104,6 +111,7 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
     config: initial?.config ?? defaultConfig,
     missing: initial?.missing ?? { surah: true, reciter: true },
     project: initial?.project,
+    start: initial?.start ?? { config: defaultConfig, missing: { surah: true, reciter: true } },
     theme: stored("aa-theme", ["dark", "light"] as const, "dark"),
     lang: stored("aa-lang", ["en", "ar"] as const, "ar"),
     panel: "ayat",
@@ -125,7 +133,12 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
       set({ lang });
     },
     setAppConfig: (appConfig) =>
-      set((s) => (canUseMode(s.config.mode, appConfig.capabilities) ? { appConfig } : { appConfig, config: { ...s.config, mode: "ayah" } })),
+      set((s) => {
+        if (canUseMode(s.config.mode, appConfig.capabilities)) return { appConfig };
+        const config: VideoConfig = { ...s.config, mode: "ayah" };
+        const untouched = !s.project && !hasUnsavedWork(s);
+        return { appConfig, config, ...(untouched ? { start: { config, missing: s.missing } } : {}) };
+      }),
     setProject: (project) => set({ project }),
     openProject: (p) => {
       const read = VideoConfigSchema.safeParse(p.config);
@@ -162,12 +175,14 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
         configError: undefined,
       });
       if (settings) get().applyPreset(settings);
+      set((s) => ({ start: { config: s.config, missing: s.missing } }));
     },
     restore: (snapshot) =>
       set({
         config: snapshot.config,
         missing: snapshot.missing,
         project: snapshot.project,
+        start: snapshot.start,
         selectedAyah: undefined,
         configError: undefined,
       }),
@@ -181,6 +196,7 @@ type StoredDraft = {
   config?: unknown;
   missing?: { surah?: unknown; reciter?: unknown };
   project?: { id?: unknown; title?: unknown; saved?: unknown } | null;
+  start?: { config?: unknown; missing?: { surah?: unknown; reciter?: unknown } };
 };
 
 /** This tab's own copy is read first, so two tabs stay apart on refresh; a new tab falls back to the last draft. */
@@ -203,27 +219,47 @@ function readDraft(name: "sessionStorage" | "localStorage"): Partial<Snapshot> |
       const saved = VideoConfigSchema.safeParse(p.saved);
       if (saved.success) project = { id: p.id, title: typeof p.title === "string" ? p.title : null, saved: saved.data };
     }
-    return { config: config.data, missing, project };
+    const startConfig = VideoConfigSchema.safeParse(draft?.start?.config);
+    const start = startConfig.success
+      ? { config: startConfig.data, missing: { surah: Boolean(draft?.start?.missing?.surah), reciter: Boolean(draft?.start?.missing?.reciter) } }
+      : undefined;
+    return { config: config.data, missing, project, start };
   } catch {
     return undefined;
   }
 }
 
-/** Writes the draft 300 ms after a change, and at once when the page is hidden with a write pending. */
+/**
+ * Writes the draft 300 ms after a change, and at once when the page is hidden with a write pending.
+ * An untouched editor removes the draft instead, so the default preset applies on the next open.
+ * The shared copy is removed only when it is the one this tab read or wrote, not another tab's newer work.
+ */
 function keepDraft(store: StoreApi<State>) {
+  const readShared = () => {
+    try {
+      return window.localStorage.getItem(DRAFT_KEY);
+    } catch {
+      return null;
+    }
+  };
+  let shared = readShared();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const write = () => {
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
-    const json = JSON.stringify(takeSnapshot(store.getState()));
+    const state = store.getState();
+    const untouched = !state.project && !hasUnsavedWork(takeSnapshot(state));
+    const json = JSON.stringify(takeSnapshot(state));
     for (const name of ["sessionStorage", "localStorage"] as const) {
       try {
-        window[name].setItem(DRAFT_KEY, json);
+        if (!untouched) window[name].setItem(DRAFT_KEY, json);
+        else if (name === "sessionStorage" || readShared() === shared) window[name].removeItem(DRAFT_KEY);
       } catch {
         /* Storage full or blocked: the editor still works, only the refresh copy is lost. */
       }
     }
+    if (!untouched) shared = json;
   };
   store.subscribe((s, prev) => {
     if (s.config === prev.config && s.missing === prev.missing && s.project === prev.project) return;
