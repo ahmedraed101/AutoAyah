@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { YoutubeSession } from "./youtubeSession.js";
-import { SIGN_IN_EXPIRED, SignInExpiredError, connectTokens, type GoogleClient, type StoredTokens } from "./youtube.js";
+import { SIGN_IN_EXPIRED, SignInExpiredError, connectTokens, consentUrl, type GoogleClient, type StoredTokens } from "./youtube.js";
 
 const client: GoogleClient = { clientId: "test-client", clientSecret: "test-secret" };
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -161,5 +161,16 @@ describe("connectTokens", () => {
     const withoutEnd = await connectTokens(client, "https://example.test", "code-1");
     expect(withoutEnd.clientId).toBe(client.clientId);
     expect("refreshExpiresAt" in withoutEnd).toBe(false);
+  });
+
+  it("asks for uploading and for reading the channel, and explains a permission left unticked", async () => {
+    const asked = new URL(consentUrl(client, "https://example.test", "state")).searchParams.get("scope")!;
+    expect(asked.split(" ").map((scope) => scope.split("/").pop())).toEqual(["youtube.upload", "youtube.readonly"]);
+
+    const answer = (scope: string) => () => json(200, { access_token: "access-1", refresh_token: "refresh-1", scope });
+    stubGoogle(answer(asked.split(" ").reverse().join(" ")));
+    expect((await connectTokens(client, "https://example.test", "code-1")).channel).toBe("Test channel");
+    stubGoogle(answer(asked.split(" ")[0]!));
+    await expect(connectTokens(client, "https://example.test", "code-1")).rejects.toThrow("tick both YouTube boxes");
   });
 });

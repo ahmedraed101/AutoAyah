@@ -7,6 +7,9 @@ const YOUTUBE_UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos";
 /** The thumbnail endpoint is its own upload URI — it does not hang off the videos one. */
 const YOUTUBE_THUMBNAILS = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set";
 
+/** Uploading, plus reading the channel's name: the upload scope alone can't look up the channel. */
+const SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
+
 export type GoogleClient = { clientId: string; clientSecret: string };
 
 /** What sits in the store's `google_tokens` secret: the refresh token Google gave at connect time. */
@@ -35,13 +38,13 @@ export const redirectUri = (publicUrl: string) => `${publicUrl.replace(/\/$/, ""
 /** Ties the callback to the browser that started the connect; lives ten minutes in memory. */
 export const newState = () => randomBytes(16).toString("hex");
 
-/** Google's consent screen for this app's client, asking for the right to upload videos. */
+/** Google's consent screen for this app's client, asking to upload videos and see the channel. */
 export function consentUrl(client: GoogleClient, publicUrl: string, state: string): string {
   const params = new URLSearchParams({
     client_id: client.clientId,
     redirect_uri: redirectUri(publicUrl),
     response_type: "code",
-    scope: "https://www.googleapis.com/auth/youtube.upload",
+    scope: SCOPES.join(" "),
     access_type: "offline",
     // select_account reopens the account/channel chooser on every connect, so an account with several channels
     // picks the one to publish to instead of Google quietly reusing the last choice.
@@ -56,6 +59,8 @@ type TokenResponse = {
   refresh_token?: string;
   refresh_token_expires_in?: number;
   expires_in?: number;
+  /** Space-separated; the consent screen lets people leave some unticked. */
+  scope?: string;
   error?: string;
   error_description?: string;
 };
@@ -87,6 +92,10 @@ export async function connectTokens(client: GoogleClient, publicUrl: string, cod
     grant_type: "authorization_code",
   });
   if (!data.access_token) throw new Error("Google returned no access token");
+  const granted = data.scope?.split(" ");
+  if (granted && !SCOPES.every((scope) => granted.includes(scope))) {
+    throw new Error("Google didn't grant every permission — connect again and tick both YouTube boxes");
+  }
   // Half-connected tokens are worse than a failed connect: the upload would 403 later with no hint why.
   const channel = await channelOf(data.access_token);
   if (!channel) throw new Error("That Google account has no YouTube channel — connect again and pick a channel");
