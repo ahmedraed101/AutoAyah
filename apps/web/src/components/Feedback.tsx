@@ -5,7 +5,7 @@ import { create } from "zustand";
 type Toast = { id: number; text: string; error: boolean; undo?: () => void | Promise<unknown> };
 type Ask = { id: number; title: string; text?: string; action: string; resolve: (ok: boolean) => void };
 
-const useFeedback = create<{ toast?: Toast; ask?: Ask }>(() => ({}));
+const useFeedback = create<{ toasts: Toast[]; ask?: Ask }>(() => ({ toasts: [] }));
 let nextId = 0;
 
 /** Opens a native dialog on mount and closes it on unmount; `showModal` gives focus trapping and Escape. */
@@ -19,9 +19,10 @@ export function useModal() {
   return ref;
 }
 
-/** A newer toast replaces the current one. */
+/** A new toast drops the ones without Undo; toasts with Undo stay, so one Undo never removes another. Keeps the last three. */
 export function showToast(text: string, options: { undo?: () => void | Promise<unknown>; error?: boolean } = {}) {
-  useFeedback.setState({ toast: { id: ++nextId, text, error: options.error ?? false, undo: options.undo } });
+  const toast: Toast = { id: ++nextId, text, error: options.error ?? false, undo: options.undo };
+  useFeedback.setState((s) => ({ toasts: [...s.toasts.filter((t) => t.undo !== undefined), toast].slice(-3) }));
 }
 
 /** A second call resolves the first one with `false`. */
@@ -33,7 +34,7 @@ export function askConfirm(options: { title: string; text?: string; action: stri
 }
 
 function hideToast(id: number) {
-  useFeedback.setState((s) => (s.toast?.id === id ? { toast: undefined } : {}));
+  useFeedback.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 
 function settleAsk(ask: Ask, ok: boolean) {
@@ -66,6 +67,7 @@ function ToastView({ toast }: { toast: Toast }) {
   return (
     <div
       className={toast.error ? "toast is-error" : "toast"}
+      role={toast.error ? "alert" : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
@@ -121,12 +123,14 @@ function ConfirmDialog({ ask }: { ask: Ask }) {
 }
 
 export function FeedbackHost() {
-  const toast = useFeedback((s) => s.toast);
+  const toasts = useFeedback((s) => s.toasts);
   const ask = useFeedback((s) => s.ask);
   return (
     <>
       <div className="toast-region" role="status">
-        {toast ? <ToastView key={toast.id} toast={toast} /> : null}
+        {toasts.map((toast) => (
+          <ToastView key={toast.id} toast={toast} />
+        ))}
       </div>
       {ask ? <ConfirmDialog key={ask.id} ask={ask} /> : null}
     </>

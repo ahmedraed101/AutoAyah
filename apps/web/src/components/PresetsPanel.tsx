@@ -1,8 +1,9 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { presetSettings, type Preset } from "@autoayah/core";
 import { savedItems } from "../savedItems";
 import { EditorStoreContext, editorStore, takeSnapshot, useEditor } from "../store";
+import { undoTo } from "../undo";
 import { showToast } from "./Feedback";
 import { Icon } from "./Icon";
 import { NameDialog } from "./NameDialog";
@@ -11,23 +12,30 @@ import { NameDialog } from "./NameDialog";
 export function PresetsPanel() {
   const { t } = useTranslation();
   const editor = useEditor();
-  const { config, missing, appConfig, applyPreset, restore } = editor;
+  const { config, missing, appConfig, applyPreset } = editor;
   const scoped = useContext(EditorStoreContext) ?? editorStore;
   const items = savedItems(appConfig?.storageMode);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [error, setError] = useState<string>();
-  const [busyId, setBusyId] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const reloads = useRef(0);
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState<Preset>();
 
-  const reload = () =>
-    items
+  /** Only the latest reload may update the list, so an older slow response never wins. */
+  const reload = () => {
+    const mine = ++reloads.current;
+    return items
       .listPresets()
       .then((list) => {
+        if (mine !== reloads.current) return;
         setPresets(list);
         setError(undefined);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => {
+        if (mine === reloads.current) setError(e.message);
+      });
+  };
 
   useEffect(() => {
     if (appConfig) void reload();
@@ -35,14 +43,14 @@ export function PresetsPanel() {
   }, [appConfig?.storageMode]);
 
   /** One change to a row. Reloads afterwards, since changing the default affects other rows. */
-  const change = async (p: Preset, job: () => Promise<unknown>) => {
-    setBusyId(p.id);
+  const change = async (job: () => Promise<unknown>) => {
+    setBusy(true);
     try {
       await job();
     } catch (e) {
       showToast((e as Error).message, { error: true });
     } finally {
-      setBusyId(undefined);
+      setBusy(false);
       await reload();
     }
   };
@@ -53,7 +61,7 @@ export function PresetsPanel() {
       showToast(scoped.getState().configError ?? "", { error: true });
       return;
     }
-    showToast(t("presetApplied", { name: p.name }), { undo: () => restore(snapshot) });
+    showToast(t("presetApplied", { name: p.name }), { undo: () => undoTo(scoped, snapshot) });
   };
 
   const saveNew = async (name: string, isDefault: boolean) => {
@@ -64,7 +72,7 @@ export function PresetsPanel() {
   };
 
   const update = (p: Preset) =>
-    change(p, async () => {
+    change(async () => {
       await items.putPreset({ ...p, settings: presetSettings(config, !missing.reciter), updatedAt: new Date().toISOString() });
       showToast(t("presetUpdated", { name: p.name }), {
         undo: async () => {
@@ -79,10 +87,10 @@ export function PresetsPanel() {
     await reload();
   };
 
-  const toggleDefault = (p: Preset) => change(p, () => items.putPreset({ ...p, isDefault: !p.isDefault }));
+  const toggleDefault = (p: Preset) => change(() => items.putPreset({ ...p, isDefault: !p.isDefault }));
 
   const remove = (p: Preset) =>
-    change(p, async () => {
+    change(async () => {
       await items.deletePreset(p.id);
       showToast(t("presetDeleted", { name: p.name }), {
         undo: async () => {
@@ -103,7 +111,6 @@ export function PresetsPanel() {
       {presets.length ? (
         <ul className="preset-list">
           {presets.map((p) => {
-            const busy = busyId === p.id;
             return (
               <li key={p.id} className="preset-row">
                 <div className="preset-top">

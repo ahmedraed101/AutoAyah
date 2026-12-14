@@ -10,6 +10,7 @@ import { Icon } from "../components/Icon";
 import { NameDialog } from "../components/NameDialog";
 import { Empty, SurahLabel } from "../components/SurahLabel";
 import { savedItems } from "../savedItems";
+import { undoTo } from "../undo";
 import { editorStore, hasUnsavedWork, takeSnapshot, useEditor, type OpenProject } from "../store";
 import { projectLabel, useSurahs } from "../surahs";
 
@@ -46,7 +47,7 @@ export function Projects() {
       return;
     }
     if (hasUnsavedWork(snapshot)) {
-      showToast(t("projectOpened", { name: projectLabel(p, surahs, lang) }), { undo: () => editorStore.getState().restore(snapshot) });
+      showToast(t("projectOpened", { name: projectLabel(p, surahs, lang) }), { undo: () => undoTo(editorStore, snapshot) });
     }
     nav("/");
   };

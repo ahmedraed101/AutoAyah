@@ -23,6 +23,7 @@ import {
   clipSegments,
   renderFileName,
   type Job,
+  type Project,
   type VideoConfig,
 } from "@autoayah/core";
 import { restFrame } from "@autoayah/templates";
@@ -386,7 +387,8 @@ app.put(
   "/api/projects/:id",
   handle(async (req, res) => {
     if (!requireDbStorage(res)) return;
-    const project = ProjectSchema.parse(req.body);
+    // Stored configs may predate today's schema; the editor validates on open.
+    const project = ProjectSchema.extend({ config: z.record(z.string(), z.unknown()) }).parse(req.body) as Project;
     if (project.id !== req.params.id) throw new Error("project id does not match the URL");
     res.json(store.putProject(project));
   }),

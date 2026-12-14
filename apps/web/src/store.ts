@@ -183,10 +183,15 @@ type StoredDraft = {
   project?: { id?: unknown; title?: unknown; saved?: unknown } | null;
 };
 
-/** The editor as it was before a refresh. Returns undefined when there is no usable draft. */
+/** This tab's own copy is read first, so two tabs stay apart on refresh; a new tab falls back to the last draft. */
 function loadDraft(): Partial<Snapshot> | undefined {
+  return readDraft("sessionStorage") ?? readDraft("localStorage");
+}
+
+/** Returns undefined when there is no usable draft in the given storage. */
+function readDraft(name: "sessionStorage" | "localStorage"): Partial<Snapshot> | undefined {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = window[name].getItem(DRAFT_KEY);
     if (!raw) return undefined;
     const draft = JSON.parse(raw) as StoredDraft | null;
     const config = VideoConfigSchema.safeParse(draft?.config);
@@ -211,10 +216,13 @@ function keepDraft(store: StoreApi<State>) {
     if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
-    try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(takeSnapshot(store.getState())));
-    } catch {
-      /* Storage full or blocked: the editor still works, only the refresh copy is lost. */
+    const json = JSON.stringify(takeSnapshot(store.getState()));
+    for (const name of ["sessionStorage", "localStorage"] as const) {
+      try {
+        window[name].setItem(DRAFT_KEY, json);
+      } catch {
+        /* Storage full or blocked: the editor still works, only the refresh copy is lost. */
+      }
     }
   };
   store.subscribe((s, prev) => {
@@ -223,6 +231,9 @@ function keepDraft(store: StoreApi<State>) {
     timer = setTimeout(write, 300);
   });
   window.addEventListener("pagehide", write);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) write();
+  });
 }
 
 const draft = loadDraft();

@@ -80,7 +80,13 @@ export class DbStore {
   listPresets(): Preset[] {
     const presets: Preset[] = [];
     for (const row of this.db.listPresets()) {
-      const settings = PresetSettingsSchema.safeParse(JSON.parse(row.settings_json));
+      let raw: unknown;
+      try {
+        raw = JSON.parse(row.settings_json);
+      } catch {
+        continue;
+      }
+      const settings = PresetSettingsSchema.safeParse(raw);
       if (!settings.success) continue;
       presets.push(this.toPreset(row, settings.data));
     }

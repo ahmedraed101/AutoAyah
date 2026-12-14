@@ -33,7 +33,8 @@ import { SearchSelect } from "../components/SearchSelect";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
 import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
-import { savedItems } from "../savedItems";
+import { defaultPreset, savedItems } from "../savedItems";
+import { undoTo } from "../undo";
 import { RangePicker } from "../components/RangePicker";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { useDivisionTitle } from "../components/SurahLabel";
@@ -120,6 +121,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const library = useBackgroundLibrary(panel === "background");
   const composeAbort = useRef<AbortController | null>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerRef>(null);
@@ -231,6 +233,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
+    const tab = activeTab.current?.getBoundingClientRect();
+    const bar = activeTab.current?.parentElement;
+    if (!tab || !bar) return;
+    // Scrolls the tab bar only; scrollIntoView would also move the page.
+    const edges = bar.getBoundingClientRect();
+    if (tab.left < edges.left) bar.scrollLeft += tab.left - edges.left;
+    else if (tab.right > edges.right) bar.scrollLeft += tab.right - edges.right;
   }, [panel]);
 
   const slides = shown?.timeline.slides;
@@ -306,23 +315,25 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
   const items = savedItems(appConfig?.storageMode);
 
-  /** Updates the open project in place. Undo puts back the config it was saved with before. */
+  /** Updates the open project in place. Undo puts back the stored row it replaced. */
   const updateProject = async (open: OpenProject) => {
+    const current = config;
     setSaving(true);
     try {
-      const p = await items.saveProject({ id: open.id, config });
+      const before = (await items.listProjects()).find((x) => x.id === open.id);
+      const p = await items.saveProject(before ? { id: open.id, config: current } : { title: open.title, config: current });
       // Another video may have been opened while this one was saving.
-      if (editorStore.getState().project?.id === open.id) setProject({ id: p.id, title: p.title ?? null, saved: config });
-      if (p.id !== open.id) {
+      if (editorStore.getState().project?.id === open.id) setProject({ id: p.id, title: p.title ?? null, saved: current });
+      if (!before || p.id !== open.id) {
         showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
         return;
       }
       showToast(t("projectUpdated", { name: projectLabel(p, surahs, lang) }), {
         undo: async () => {
-          await items.saveProject({ id: open.id, config: open.saved });
+          await items.putProject(before);
           const now = editorStore.getState();
-          const current = now.project;
-          if (current?.id === open.id) now.setProject({ ...current, saved: open.saved });
+          const cur = now.project;
+          if (cur?.id === open.id) now.setProject({ ...cur, saved: open.saved });
         },
       });
     } catch (e) {
@@ -345,16 +356,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
   /** Starts a fresh video from the default preset. Undo brings back the current one when it had unsaved work. */
   const startNew = async () => {
-    const fallback = await items
-      .listPresets()
-      .then((list) => list.find((x) => x.isDefault))
-      .catch((e: Error) => {
-        showToast(e.message, { error: true });
-        return undefined;
-      });
+    const fallback = await defaultPreset(appConfig?.storageMode).catch((e: Error) => {
+      showToast(e.message, { error: true });
+      return undefined;
+    });
     const snapshot = takeSnapshot(editorStore.getState());
     newVideo(fallback?.settings);
-    if (hasUnsavedWork(snapshot)) showToast(t("newVideoStarted"), { undo: () => editorStore.getState().restore(snapshot) });
+    if (hasUnsavedWork(snapshot)) showToast(t("newVideoStarted"), { undo: () => undoTo(editorStore, snapshot) });
   };
 
   const applyMedia = (m: MediaResult) => {
@@ -543,7 +551,15 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       <section className="inspector">
         <div className="tool-tabs" role="tablist" aria-label={t("tools")}>
           {TABS.map((tab) => (
-            <button key={tab} type="button" role="tab" aria-selected={panel === tab} className={panel === tab ? "on" : ""} onClick={() => setPanel(tab)}>
+            <button
+              key={tab}
+              ref={panel === tab ? activeTab : undefined}
+              type="button"
+              role="tab"
+              aria-selected={panel === tab}
+              className={panel === tab ? "on" : ""}
+              onClick={() => setPanel(tab)}
+            >
               {t(tab === "background" ? "background" : `tab_${tab}`)}
             </button>
           ))}

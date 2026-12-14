@@ -19,7 +19,7 @@ import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { NeedsDb } from "../components/NeedsDb";
-import { savedItems } from "../savedItems";
+import { defaultPreset } from "../savedItems";
 import { EditorStoreContext, createEditorStore, useEditor } from "../store";
 import { localDigits, projectLabel, useDivisions, useSurahs } from "../surahs";
 
@@ -90,10 +90,8 @@ function AutomationBody() {
     // A new series starts from the default preset; a series picked meanwhile keeps its own template.
     if (id) return;
     let live = true;
-    savedItems(appConfig?.storageMode)
-      .listPresets()
-      .then((list) => {
-        const fallback = list.find((p) => p.isDefault);
+    defaultPreset(appConfig?.storageMode)
+      .then((fallback) => {
         if (live && fallback && loadedId.current === null && store.getState().missing.reciter) store.getState().applyPreset(fallback.settings);
       })
       .catch(() => undefined);

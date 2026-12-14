@@ -151,7 +151,14 @@ export function SearchSelect({
         </span>
       </button>
       {open ? (
-        <div ref={panelRef} className="search-panel">
+        <div
+          ref={panelRef}
+          className="search-panel"
+          onMouseDown={(e) => {
+            // Keeps focus in the search box; clicks on the scrollbar, headings or empty space do nothing.
+            if (e.target !== inputRef.current) e.preventDefault();
+          }}
+        >
           <div className="search">
             <Icon name="search" size={18} />
             <input
@@ -174,12 +181,7 @@ export function SearchSelect({
               onKeyDown={onKeyDown}
             />
           </div>
-          <ul ref={listRef} id={listId} role="listbox" tabIndex={-1} aria-labelledby={labelId} className="search-list">
-            {flat.length === 0 ? (
-              <li role="presentation" className="search-empty">
-                {t("noOptions")}
-              </li>
-            ) : null}
+          <ul ref={listRef} id={listId} role="listbox" aria-labelledby={labelId} className="search-list" hidden={flat.length === 0}>
             {groups.map((g) => (
               <Fragment key={g.group ?? ""}>
                 {g.group ? (
@@ -196,7 +198,6 @@ export function SearchSelect({
                       role="option"
                       aria-selected={o.value === value}
                       className={`search-option${i === current ? " is-active" : ""}`}
-                      onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setActive(i)}
                       onClick={() => choose(o)}
                     >
@@ -207,6 +208,9 @@ export function SearchSelect({
               </Fragment>
             ))}
           </ul>
+          <p role="status" className="search-empty">
+            {flat.length === 0 ? t("noOptions") : null}
+          </p>
         </div>
       ) : null}
       {hint ? <span className="field-hint">{hint}</span> : null}

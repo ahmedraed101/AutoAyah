@@ -16,3 +16,7 @@ export type SavedItems = {
 };
 
 export const savedItems = (mode: AppConfig["storageMode"] | undefined): SavedItems => (mode === "browser" ? browserStore : api);
+
+/** The preset new videos start from, if the user chose one. */
+export const defaultPreset = async (mode: AppConfig["storageMode"] | undefined) =>
+  (await savedItems(mode).listPresets()).find((p) => p.isDefault);

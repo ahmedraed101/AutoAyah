@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { presetSettings, VideoConfigSchema } from "@autoayah/core";
+import { presetSettings, VideoConfigSchema, type VideoConfig } from "@autoayah/core";
 import { Db } from "./db/index.js";
 import { DbStore } from "./stores.js";
 
@@ -124,8 +124,34 @@ describe("DbStore projects", () => {
   });
 });
 
+it("putProject keeps a config that VideoConfigSchema would reject, unchanged", () => {
+  const store = makeStore();
+  const invalid = { ...config(1), from: 9, to: 2 } as unknown as VideoConfig;
+  expect(VideoConfigSchema.safeParse(invalid).success).toBe(false);
+  const project = {
+    id: randomUUID(),
+    name: "Stored",
+    title: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    config: invalid,
+  };
+  store.putProject(project);
+  expect(store.getProject(project.id)?.config).toEqual(invalid);
+});
+
 describe("DbStore presets", () => {
   const settings = presetSettings(config(1));
+
+  it("skips a preset row whose settings cannot be read", () => {
+    const db = openTestDb(makeDbPath());
+    const store = new DbStore(db, "test-secret");
+    const good = store.createPreset({ name: "Good", settings });
+    db.raw
+      .prepare("INSERT INTO presets (id,name,settings_json,is_default,created_at,updated_at) VALUES (?,?,?,?,?,?)")
+      .run("broken", "Broken", "{oops", 0, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    expect(store.listPresets().map((p) => p.id)).toEqual([good.id]);
+  });
 
   it("keeps only one default preset", () => {
     const store = makeStore();

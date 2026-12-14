@@ -16,7 +16,7 @@ import { Published } from "./pages/Published";
 import { Renders } from "./pages/Renders";
 import { Settings } from "./pages/Settings";
 import { Tracker } from "./pages/Tracker";
-import { savedItems } from "./savedItems";
+import { defaultPreset } from "./savedItems";
 import { editorStore, hadDraft, useEditor } from "./store";
 
 /** Loads the app config and, for a fresh editor, the default preset. Failures are logged so the app still opens. */
@@ -25,13 +25,10 @@ async function loadApp() {
     const cfg = await api.config();
     editorStore.getState().setAppConfig(cfg);
     if (hadDraft) return;
-    const presets = await savedItems(cfg.storageMode)
-      .listPresets()
-      .catch((e: Error) => {
-        console.error(e);
-        return [];
-      });
-    const fallback = presets.find((p) => p.isDefault);
+    const fallback = await defaultPreset(cfg.storageMode).catch((e: Error) => {
+      console.error(e);
+      return undefined;
+    });
     const { missing, newVideo } = editorStore.getState();
     // The editor may already be in use by the time the presets arrive.
     if (fallback && missing.surah && missing.reciter) newVideo(fallback.settings);
