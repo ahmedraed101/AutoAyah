@@ -21,7 +21,17 @@ export type JobRow = {
 export type ProjectRow = {
   id: string;
   name: string;
+  title: string | null;
   config_json: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PresetRow = {
+  id: string;
+  name: string;
+  settings_json: string;
+  is_default: number;
   created_at: string;
   updated_at: string;
 };
@@ -64,6 +74,14 @@ export class Db {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         config_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS presets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        settings_json TEXT NOT NULL,
+        is_default INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -131,6 +149,8 @@ export class Db {
       INSERT OR IGNORE INTO series_jobs (series_id, unit_key, job_id, created_at)
         SELECT series_id, unit_key, job_id, created_at FROM series_items;
     `);
+    const columns = this.raw.prepare("PRAGMA table_info(projects)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "title")) this.raw.exec("ALTER TABLE projects ADD COLUMN title TEXT");
   }
 
   // Jobs
@@ -198,6 +218,37 @@ export class Db {
     for (const id of ids) stmt.run(id);
   }
 
+  /** Finished files always sit directly in the output folder, so their stored absolute paths follow it when the data folder moves. */
+  rebaseOutputPaths(outDir: string): number {
+    const rows = this.raw
+      .prepare("SELECT id, output_paths_json FROM jobs WHERE output_paths_json IS NOT NULL")
+      .all() as { id: string; output_paths_json: string }[];
+    const update = this.raw.prepare("UPDATE jobs SET output_paths_json = ? WHERE id = ?");
+    let changed = 0;
+    this.raw.exec("BEGIN");
+    try {
+      for (const row of rows) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.output_paths_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed) || !parsed.every((p) => typeof p === "string")) continue;
+        const paths = parsed as string[];
+        const rebased = paths.map((p) => path.join(outDir, path.basename(p)));
+        if (rebased.every((p, i) => p === paths[i])) continue;
+        update.run(JSON.stringify(rebased), row.id);
+        changed++;
+      }
+      this.raw.exec("COMMIT");
+    } catch (e) {
+      this.raw.exec("ROLLBACK");
+      throw e;
+    }
+    return changed;
+  }
+
   deleteVerdictsByMethod(method: string) {
     this.raw.prepare("DELETE FROM media_verdicts WHERE method = ?").run(method);
   }
@@ -214,14 +265,55 @@ export class Db {
   upsertProject(row: ProjectRow) {
     this.raw
       .prepare(
-        `INSERT INTO projects (id,name,config_json,created_at,updated_at) VALUES (?,?,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name, config_json=excluded.config_json, updated_at=excluded.updated_at`,
+        `INSERT INTO projects (id,name,title,config_json,created_at,updated_at) VALUES (?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, title=excluded.title, config_json=excluded.config_json, updated_at=excluded.updated_at`,
       )
-      .run(row.id, row.name, row.config_json, row.created_at, row.updated_at);
+      .run(row.id, row.name, row.title, row.config_json, row.created_at, row.updated_at);
   }
 
   deleteProject(id: string) {
     this.raw.prepare("DELETE FROM projects WHERE id = ?").run(id);
+  }
+
+  // Presets
+  listPresets(): PresetRow[] {
+    return this.raw.prepare("SELECT * FROM presets ORDER BY created_at").all() as PresetRow[];
+  }
+
+  getPreset(id: string): PresetRow | undefined {
+    return this.raw.prepare("SELECT * FROM presets WHERE id = ?").get(id) as PresetRow | undefined;
+  }
+
+  /** A default is unique: saving one clears the others in the same transaction. */
+  upsertPreset(row: PresetRow) {
+    this.raw.exec("BEGIN");
+    try {
+      if (row.is_default === 1) this.raw.prepare("UPDATE presets SET is_default = 0 WHERE id <> ?").run(row.id);
+      this.raw
+        .prepare(
+          `INSERT INTO presets (id,name,settings_json,is_default,created_at,updated_at) VALUES (?,?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET name=excluded.name, settings_json=excluded.settings_json,
+             is_default=excluded.is_default, updated_at=excluded.updated_at`,
+        )
+        .run(row.id, row.name, row.settings_json, row.is_default, row.created_at, row.updated_at);
+      this.raw.exec("COMMIT");
+    } catch (e) {
+      this.raw.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  deletePreset(id: string) {
+    this.raw.prepare("DELETE FROM presets WHERE id = ?").run(id);
+  }
+
+  clearPresets(): number {
+    return Number(this.raw.prepare("DELETE FROM presets").run().changes);
+  }
+
+  countPresets(): number {
+    const row = this.raw.prepare("SELECT COUNT(*) AS n FROM presets").get() as { n: number };
+    return row.n;
   }
 
   // Secrets

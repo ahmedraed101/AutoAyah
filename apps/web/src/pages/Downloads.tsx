@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { api, type DownloadRequest, type DownloadTask, type LibraryGroup, type LibraryType } from "../api";
 import { entryName, groupBy, languageName, useCatalog, type CatalogEntry } from "../catalog";
 import { Field, Segmented, Select } from "../components/controls";
+import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { Empty } from "../components/SurahLabel";
 import { useEditor } from "../store";
@@ -125,9 +126,9 @@ export function Downloads() {
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const remove = (g: LibraryGroup, surah?: number) => {
+  const remove = async (g: LibraryGroup, surah?: number) => {
     const what = surah ? `${groupTitle(g)} — ${surahName(surah)}` : groupTitle(g);
-    if (!window.confirm(t("confirmDelete", { name: what }))) return;
+    if (!(await askConfirm({ title: t("confirmDelete", { name: what }), action: t("delete") }))) return;
     act(api.removeLibrary({ type: g.type, id: g.id, surah }));
   };
 
@@ -196,7 +197,7 @@ export function Downloads() {
                   title={groupTitle(g)}
                   subtitle={subtitleOf(g, list)}
                   surahName={surahName}
-                  onDelete={(surah) => remove(g, surah)}
+                  onDelete={(surah) => void remove(g, surah)}
                   onFinish={(surah) => download({ type: g.type as Kind, id: g.id, surahFrom: surah, surahTo: surah })}
                   onMore={
                     g.type === "recitation" || g.type === "tafsir" || g.type === "translation" || g.type === "mushaf"

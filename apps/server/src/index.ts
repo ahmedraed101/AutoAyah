@@ -7,7 +7,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import multer from "multer";
-import { ZodError, z } from "zod";
+import { z } from "zod";
 import {
   MediaRefSchema,
   PlatformIdSchema,
@@ -46,14 +46,17 @@ import { authMiddleware, authStatus, loginHandler } from "./auth.js";
 import { openDb } from "./db/index.js";
 import { DownloadManager, DownloadRequestSchema } from "./downloads.js";
 import { LEGACY_DEFAULT_SECRET, loadEnv } from "./env.js";
+import { errorMessage, handle, notFound } from "./http.js";
 import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, backgroundKey, previewKey } from "./media-library.js";
 import { mountMcp } from "./mcp.js";
 import { openApiSpec } from "./openapi.js";
 import { isTerminal, RenderQueue } from "./queue.js";
 import { SeriesService } from "./series.js";
 import { buildProps, firstFrameJpeg, getServeUrl, renderJob } from "./render.js";
+import { savedRoutes } from "./savedRoutes.js";
 import { DbStore, type ApiKeys } from "./stores.js";
-import { accessToken, connectTokens, consentUrl, newState, setThumbnail, uploadVideo, type StoredTokens } from "./youtube.js";
+import { connectTokens, consentUrl, newState, setThumbnail, uploadVideo } from "./youtube.js";
+import { YoutubeSession } from "./youtubeSession.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = loadEnv();
@@ -61,8 +64,10 @@ ensureDataDirs(env.dataDir);
 mkdirSync(env.outDir, { recursive: true });
 
 const db = openDb(env.dbPath);
-const store = new DbStore(db, env.APP_SECRET);
+db.rebaseOutputPaths(env.outDir);
+const store = new DbStore(db, env.APP_SECRET, env.fileSecret ? [env.fileSecret] : []);
 if (!env.secretFromEnv) store.migrateSecret(LEGACY_DEFAULT_SECRET);
+store.warnIfUnreadable();
 // Verdicts recorded while the detector was unavailable were never checked; drop them so they get re-checked.
 db.deleteVerdictsByMethod("unchecked");
 const cache = createFsCache(env.dataDir);
@@ -95,7 +100,7 @@ function googleClient() {
     : null;
 }
 
-const youtubeTokens = () => store.getJson<StoredTokens>("google_tokens");
+const youtube = new YoutubeSession(store, googleClient);
 
 function resolver() {
   return createResolver({ cache, qf: qfCreds(), dataDir: env.dataDir });
@@ -184,6 +189,11 @@ if (env.CACHE_MAX_GB) {
   const maxBytes = env.CACHE_MAX_GB * 1024 ** 3;
   setInterval(() => void evictLru(cache, maxBytes), 600_000).unref();
 }
+if (env.storageMode === "db") {
+  // Renewing early shows an ended Google sign-in in Settings before anyone tries to publish.
+  void youtube.check();
+  setInterval(() => void youtube.check(), 12 * 3600_000).unref();
+}
 
 const app = express();
 app.set("trust proxy", "loopback");
@@ -209,21 +219,6 @@ const upload = multer({
   fileFilter: (_req, file, cb) => cb(null, file.mimetype in UPLOAD_TYPES),
 });
 
-function errorMessage(e: unknown): string {
-  if (e instanceof ZodError) return e.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ");
-  return (e as Error).message ?? String(e);
-}
-
-const handle =
-  (fn: (req: express.Request, res: express.Response) => Promise<unknown>) =>
-  (req: express.Request, res: express.Response) =>
-    fn(req, res).catch((e: unknown) => {
-      console.error(req.method, req.url, e);
-      if (!res.headersSent) res.status(400).json({ error: errorMessage(e) });
-    });
-
-const notFound = (res: express.Response) => void res.status(404).json({ error: "not found" });
-
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 app.get("/api/auth/status", authStatus(env));
 app.post("/api/auth/login", loginHandler(env));
@@ -232,14 +227,17 @@ app.get("/openapi.json", (_req, res) => res.json(openApiSpec(env.PUBLIC_URL)));
 app.get(
   "/api/config",
   handle(async (_req, res) => {
+    const yt = youtube.status();
     res.json({
       appMode: env.APP_MODE,
       storageMode: env.storageMode,
       showDownloads: env.showDownloads,
       hasPassword: Boolean(env.APP_PASSWORD),
       qfConnected: Boolean(qfCreds()),
-      youtubeConnected: Boolean(googleClient() && youtubeTokens()?.refreshToken),
-      youtubeChannel: youtubeTokens()?.channel ?? null,
+      youtubeConnected: yt.connected,
+      youtubeChannel: yt.channel,
+      youtubeExpired: yt.expired,
+      youtubeExpiresAt: yt.expiresAt,
       publicUrl: env.PUBLIC_URL,
       capabilities: await resolver().capabilities(),
       limits: {
@@ -266,6 +264,7 @@ app.get(
       renders: done.length,
       renderBytes,
       projects: store.listProjects().length,
+      presets: store.countPresets(),
       series: seriesService.list().length,
       cacheEntries: (await cache.list()).length,
       cacheBytes: await cache.totalBytes(),
@@ -365,32 +364,7 @@ const requireDbStorage = (res: express.Response) => {
   res.status(400).json({ error: "Projects and keys are stored in the browser in hosted mode" });
   return false;
 };
-app.get("/api/projects", (_req, res) => {
-  if (requireDbStorage(res)) res.json(store.listProjects());
-});
-app.post(
-  "/api/projects",
-  handle(async (req, res) => {
-    if (!requireDbStorage(res)) return;
-    const config = VideoConfigSchema.parse(req.body?.config ?? {});
-    const id = typeof req.body?.id === "string" && req.body.id ? req.body.id : undefined;
-    res.json(store.saveProject({ id, config }));
-  }),
-);
-app.delete("/api/projects/:id", (req, res) => {
-  if (!requireDbStorage(res)) return;
-  store.deleteProject(req.params.id);
-  res.json({ ok: true });
-});
-app.post(
-  "/api/projects/clear",
-  handle(async (_req, res) => {
-    if (!requireDbStorage(res)) return;
-    const projects = store.listProjects();
-    for (const p of projects) store.deleteProject(p.id);
-    res.json({ removed: projects.length });
-  }),
-);
+app.use(savedRoutes(store, requireDbStorage));
 
 // Automation series, the tracker, and upload ticks. Jobs stay in the render queue; deleting a series does not delete them.
 app.get("/api/series", (_req, res) => {
@@ -727,16 +701,12 @@ app.post(
     const body = z
       .object({ jobId: z.string().min(1), at: z.number().min(0).max(6 * 60 * 60).optional() })
       .parse(req.body ?? {});
-    const client = googleClient();
-    const stored = youtubeTokens();
-    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
+    const token = await youtube.token();
     const found = finishedMp4(body.jobId);
     if ("error" in found) throw new Error(found.error);
     const row = db.listUploads([body.jobId]).find((u) => u.platform === "youtube" && u.url);
     const videoId = row?.url ? youtubeVideoId(row.url) : undefined;
     if (!videoId) throw new Error("That video is not on the channel yet — publish it first");
-    const { token, stored: refreshed } = await accessToken(client, stored);
-    store.setJson("google_tokens", refreshed);
     const at = body.at ?? (await thumbnailAt(found.job.config));
     logYtUsage({ kind: "thumbnail", units: YT_THUMBNAIL_UNITS, jobId: body.jobId });
     const result = await applyThumbnail(token, videoId, found.file, at);
@@ -764,17 +734,13 @@ app.post(
         thumbnailAt: z.number().min(0).max(6 * 60 * 60).optional(),
       })
       .parse(req.body ?? {});
-    const client = googleClient();
-    const stored = youtubeTokens();
-    if (!client || !stored?.refreshToken) throw new Error("Connect YouTube in Settings first");
     const job = queue.get(body.jobId);
     const file = job?.status === "done" ? job.outputPaths?.find((p) => p.endsWith(".mp4")) : undefined;
     if (!job || !file || !existsSync(file)) throw new Error("That video has no finished MP4 on disk — render it again first");
+    // A failed sign-in is the caller's to fix, so it is raised before any progress entry exists.
+    const token = await youtube.token();
     const entry: YoutubeUploadProgress = { progress: 0, done: false };
     youtubeUploads.set(body.jobId, entry);
-    // A token refresh is quick and its failure is the caller's to fix; the upload itself is not.
-    const { token, stored: refreshed } = await accessToken(client, stored);
-    store.setJson("google_tokens", refreshed);
 
     // The upload lasts as long as the video takes to send, so answer now and let the sheet follow the
     // progress map. A reload, a sleeping laptop or a dropped socket no longer interrupts the upload.

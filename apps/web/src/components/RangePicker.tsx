@@ -14,6 +14,7 @@ import {
 import { useEditor } from "../store";
 import { divisionLabel, localDigits, rangeText, useDivisions, useSurahs } from "../surahs";
 import { Field, Select, Stepper } from "./controls";
+import { SearchSelect, type SearchOption } from "./SearchSelect";
 
 type Kind = RangeKind | "ayat";
 type DivisionKind = Exclude<RangeKind, "surah">;
@@ -22,10 +23,16 @@ const KINDS: Kind[] = ["ayat", ...RangeKindSchema.options];
 const before = (a: AyahRef, b: AyahRef) => a.surah < b.surah || (a.surah === b.surah && a.ayah <= b.ayah);
 const isDivision = (k: Kind): k is DivisionKind => k !== "ayat" && k !== "surah";
 
+/** "Yaa-Seen" is also typed "yaaseen" or "yasin". */
+const spellings = (name: string) => {
+  const joined = name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return `${joined} ${joined.replace(/aa/g, "a").replace(/ee/g, "i").replace(/oo/g, "u")}`;
+};
+
 /** Pick the clip's ayat by hand, or as a whole surah / juz / hizb / quarter / page / manzil. */
 export function RangePicker() {
   const { t } = useTranslation();
-  const { config, setConfig, lang, missing } = useEditor();
+  const { config, setConfig, lang, missing, appConfig } = useEditor();
   const surahs = useSurahs();
   const divisions = useDivisions();
   // Until a surah is picked, "select by" only switches the picker; it doesn't choose a range.
@@ -46,22 +53,27 @@ export function RangePicker() {
     }
   };
 
+  const surahOptions: SearchOption[] = surahs.map((s) => ({
+    value: String(s.number),
+    label: lang === "ar" ? `${localDigits(s.number, lang)}. ${s.name}` : `${s.number}. ${s.englishName} — ${s.name}`,
+    keywords: `${s.number} ${s.name} ${s.englishName} ${spellings(s.englishName)}`,
+  }));
+
   const surahSelect = (onPick: (n: number) => void) => (
-    <Field label={t("surah")}>
-      <Select value={missing.surah ? "" : config.surah} onChange={(e) => onPick(Number(e.target.value))}>
-        {missing.surah ? (
-          <option value="" disabled>
-            {t("chooseSurah")}
-          </option>
-        ) : null}
-        {surahs.map((s) => (
-          <option key={s.number} value={s.number}>
-            {lang === "ar" ? `${localDigits(s.number, lang)}. ${s.name}` : `${s.number}. ${s.englishName} — ${s.name}`}
-          </option>
-        ))}
-      </Select>
-    </Field>
+    <SearchSelect
+      label={t("surah")}
+      value={missing.surah ? "" : String(config.surah)}
+      placeholder={t("chooseSurah")}
+      options={surahOptions}
+      onChange={(v) => onPick(Number(v))}
+    />
   );
+
+  // A whole surah, capped at the most ayat one video may hold.
+  const wholeSurahTo = (surah: number) => Math.min(ayahCount(surah), appConfig?.limits?.maxAyatPerVideo ?? Infinity);
+  const maxAyat = appConfig?.limits?.maxAyatPerVideo ?? null;
+  const ayatChosen = clipAyahCount(config);
+  const overLimit = !missing.surah && maxAyat !== null && ayatChosen > maxAyat;
 
   return (
     <>
@@ -77,7 +89,7 @@ export function RangePicker() {
 
       {kind === "ayat" ? (
         <>
-          {surahSelect((surah) => setConfig({ surah, from: 1, toSurah: null, to: 1, range: null }))}
+          {surahSelect((surah) => setConfig({ surah, from: 1, toSurah: null, to: wholeSurahTo(surah), range: null }))}
           {missing.surah ? null : (
             <div className="pair">
               <Stepper label={t("from")} value={config.from} min={1} max={ayahCount(config.surah)} onChange={(from) => setConfig({ from })} />
@@ -115,6 +127,7 @@ export function RangePicker() {
           </Select>
         </Field>
       )}
+      {overLimit ? <p className="notice error">{t("overAyahLimit", { n: ayatChosen, max: maxAyat })}</p> : null}
     </>
   );
 }

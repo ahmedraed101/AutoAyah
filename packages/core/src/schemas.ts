@@ -117,34 +117,62 @@ export const TimingConfigSchema = z.object({
     .default({}),
 });
 
-export const VideoConfigSchema = z
-  .object({
-    aspectRatio: AspectRatioSchema.default("9:16"),
-    surah: z.number().int().min(1).max(114),
-    from: z.number().int().positive(),
-    /** Last surah when the clip runs across surahs (e.g. a juz); null means the clip ends in `surah`. */
-    toSurah: z.number().int().min(1).max(114).nullable().default(null),
-    /** Last ayah, in `toSurah` when set, otherwise in `surah`. */
-    to: z.number().int().positive(),
-    /** The named division this range was picked from, for labels only. */
-    range: z.object({ kind: RangeKindSchema, n: z.number().int().positive() }).nullable().default(null),
-    reciter: z.string().regex(/^[\w.-]+$/, "Invalid reciter id"),
-    tafsir: z.string().nullable().default(null),
-    translation: z.string().nullable().default(null),
-    /** Open the video with the Basmalah: a written card, the reciter's recited card, or its sound over a plain opening. */
-    basmala: z.enum(["none", "written", "recited", "soundOnly"]).default("none"),
-    mode: VideoModeSchema.default("ayah"),
-    timing: TimingConfigSchema.default({}),
-    style: StyleConfigSchema.default({}),
-    backgrounds: z.array(BackgroundSegmentSchema).default([]),
-    audio: AudioConfigSchema.default({}),
-    export: ExportFormatSchema.default("mp4"),
-    pngFrame: z.number().int().min(0).optional(),
-  })
-  .refine((c) => (c.toSurah ?? c.surah) > c.surah || ((c.toSurah ?? c.surah) === c.surah && c.from <= c.to), {
+const VideoConfigFields = z.object({
+  aspectRatio: AspectRatioSchema.default("9:16"),
+  surah: z.number().int().min(1).max(114),
+  from: z.number().int().positive(),
+  /** Last surah when the clip runs across surahs (e.g. a juz); null means the clip ends in `surah`. */
+  toSurah: z.number().int().min(1).max(114).nullable().default(null),
+  /** Last ayah, in `toSurah` when set, otherwise in `surah`. */
+  to: z.number().int().positive(),
+  /** The named division this range was picked from, for labels only. */
+  range: z.object({ kind: RangeKindSchema, n: z.number().int().positive() }).nullable().default(null),
+  reciter: z.string().regex(/^[\w.-]+$/, "Invalid reciter id"),
+  tafsir: z.string().nullable().default(null),
+  translation: z.string().nullable().default(null),
+  /** Open the video with the Basmalah: a written card, the reciter's recited card, or its sound over a plain opening. */
+  basmala: z.enum(["none", "written", "recited", "soundOnly"]).default("none"),
+  mode: VideoModeSchema.default("ayah"),
+  timing: TimingConfigSchema.default({}),
+  style: StyleConfigSchema.default({}),
+  backgrounds: z.array(BackgroundSegmentSchema).default([]),
+  audio: AudioConfigSchema.default({}),
+  export: ExportFormatSchema.default("mp4"),
+  pngFrame: z.number().int().min(0).optional(),
+});
+
+export const VideoConfigSchema = VideoConfigFields.refine(
+  (c) => (c.toSurah ?? c.surah) > c.surah || ((c.toSurah ?? c.surah) === c.surah && c.from <= c.to),
+  {
     message: "The range must end at or after where it starts",
     path: ["to"],
-  });
+  },
+);
+
+export const TitleSchema = z.string().trim().min(1).max(120);
+
+/** Everything a preset carries: the video's settings without its ayat. A null reciter means "keep the current one". */
+export const PresetSettingsSchema = VideoConfigFields.omit({
+  surah: true,
+  from: true,
+  toSurah: true,
+  to: true,
+  range: true,
+  pngFrame: true,
+}).extend({
+  reciter: VideoConfigFields.shape.reciter.nullable(),
+});
+export type PresetSettings = z.infer<typeof PresetSettingsSchema>;
+
+export const PresetSchema = z.object({
+  id: z.string().min(1),
+  name: TitleSchema,
+  isDefault: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  settings: PresetSettingsSchema,
+});
+export type Preset = z.infer<typeof PresetSchema>;
 
 export type VideoConfig = z.infer<typeof VideoConfigSchema>;
 export type AudioConfig = z.infer<typeof AudioConfigSchema>;
@@ -158,6 +186,8 @@ export type ExportFormat = z.infer<typeof ExportFormatSchema>;
 export const ProjectSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** The user's own name; unnamed projects are labelled by their ayat. */
+  title: TitleSchema.nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   config: VideoConfigSchema,
@@ -199,6 +229,10 @@ export const AppConfigSchema = z.object({
   youtubeConnected: z.boolean(),
   /** Channel title of the connected account, when there is one. */
   youtubeChannel: z.string().nullable().optional(),
+  /** Google ended the sign-in; uploads need the user to connect again. */
+  youtubeExpired: z.boolean().optional(),
+  /** When Google will end the sign-in (ISO), if it said so. */
+  youtubeExpiresAt: z.string().nullable().optional(),
   publicUrl: z.string(),
   capabilities: z.object({
     wordTimings: z.boolean(),

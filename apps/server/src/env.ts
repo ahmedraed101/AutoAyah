@@ -32,6 +32,8 @@ export type Env = Omit<z.infer<typeof EnvSchema>, "APP_SECRET"> & {
   APP_SECRET: string;
   /** True when APP_SECRET came from the environment rather than the generated secret file. */
   secretFromEnv: boolean;
+  /** The secret saved in data/.secret, if any. Keys saved under it stay readable when APP_SECRET changes. */
+  fileSecret?: string;
   dataDir: string;
   outDir: string;
   dbPath: string;
@@ -39,16 +41,20 @@ export type Env = Omit<z.infer<typeof EnvSchema>, "APP_SECRET"> & {
   showDownloads: boolean;
 };
 
+/** The trimmed content of data/.secret, or undefined when it is missing or empty. Never creates the file. */
+function readSecretFile(dataDir: string): string | undefined {
+  const file = path.join(dataDir, ".secret");
+  if (!existsSync(file)) return undefined;
+  return readFileSync(file, "utf8").trim() || undefined;
+}
+
 /** Read (or create once) a random secret stored in the data dir. */
 function persistedSecret(dataDir: string): string {
-  const file = path.join(dataDir, ".secret");
-  if (existsSync(file)) {
-    const value = readFileSync(file, "utf8").trim();
-    if (value) return value;
-  }
+  const existing = readSecretFile(dataDir);
+  if (existing) return existing;
   mkdirSync(dataDir, { recursive: true });
   const value = randomBytes(32).toString("base64url");
-  writeFileSync(file, value, { mode: 0o600 });
+  writeFileSync(path.join(dataDir, ".secret"), value, { mode: 0o600 });
   return value;
 }
 
@@ -63,6 +69,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     ...parsed,
     APP_SECRET: parsed.APP_SECRET ?? persistedSecret(dataDir),
     secretFromEnv: Boolean(parsed.APP_SECRET),
+    fileSecret: readSecretFile(dataDir),
     dataDir,
     outDir: path.join(dataDir, "out"),
     dbPath: path.join(dataDir, "autoayah.db"),

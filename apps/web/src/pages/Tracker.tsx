@@ -5,6 +5,7 @@ import { VideoConfigSchema, type Series, type SeriesUnitView } from "@autoayah/c
 import { api } from "../api";
 import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { NeedsDb } from "../components/NeedsDb";
 import { Empty, SurahLabel } from "../components/SurahLabel";
@@ -51,7 +52,8 @@ function TrackerBody() {
   const queuedCount = units.filter((item) => item.status === "queued").length;
 
   const stopRun = async () => {
-    if (!current || !queuedCount || !confirm(t("stopRunConfirm", { n: localDigits(queuedCount, lang) }))) return;
+    if (!current || !queuedCount) return;
+    if (!(await askConfirm({ title: t("stopRunConfirm", { n: localDigits(queuedCount, lang) }), action: t("stopRun") }))) return;
     setError(undefined);
     try {
       const { cancelled } = await api.stopSeries(current.id);
@@ -267,7 +269,7 @@ function UnitPanel({
   const active = unit.status === "queued" || unit.status === "rendering";
   const again = unit.status === "done" || unit.status === "failed" || unit.status === "cancelled" || unit.status === "removed";
   const run = async () => {
-    if (again && unit.uploads.length && !confirm(t("regenerateUploadedConfirm"))) return;
+    if (again && unit.uploads.length && !(await askConfirm({ title: t("regenerateUploadedConfirm"), action: t("continueAction") }))) return;
     setBusy(true);
     setError(undefined);
     try {

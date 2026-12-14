@@ -38,7 +38,7 @@ pnpm dev
 
 See [`.env.example`](.env.example). `APP_MODE=self_hosted` stores keys/projects in the DB; `hosted` stores them in the browser and can enable rate limits.
 
-`APP_SECRET` is optional: when unset, a random one is generated on first start and kept in `data/.secret`. Set `APP_PASSWORD` to require a login.
+`APP_SECRET` is optional: when unset, a random one is generated on first start and kept in `data/.secret`. Set `APP_PASSWORD` to require a login. Keys already saved keep the secret they were saved with, so setting `APP_SECRET` later does not lock you out as long as `data/.secret` is still there.
 
 ## Docs
 

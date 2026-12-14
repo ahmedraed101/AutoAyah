@@ -22,23 +22,28 @@ import {
 import { Link } from "react-router-dom";
 import { AutoAyahComposition, restFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
-import { browserStore } from "../browserStore";
 import { downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { showToast } from "../components/Feedback";
+import { NameDialog } from "../components/NameDialog";
+import { PresetsPanel } from "../components/PresetsPanel";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } from "../components/controls";
+import { SearchSelect } from "../components/SearchSelect";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
-import { useEditor, type Panel } from "../store";
+import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
+import { defaultPreset, savedItems } from "../savedItems";
+import { undoTo } from "../undo";
 import { RangePicker } from "../components/RangePicker";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { useDivisionTitle } from "../components/SurahLabel";
-import { localDigits, rangeText, surahTitle, useSurahs } from "../surahs";
-import { groupBy, languageName } from "../catalog";
+import { localDigits, projectLabel, rangeText, surahTitle, useSurahs } from "../surahs";
+import { languageName } from "../catalog";
 
 type Option = { id: string; name: string; nameAr?: string; language?: string; hasWordTimings?: boolean };
 
-const TABS: Panel[] = ["ayat", "recitation", "look", "background"];
+const TABS: Panel[] = ["ayat", "recitation", "look", "background", "presets"];
 const VIEWS: VideoMode[] = ["mushafPage", "ayah"];
 const EXPORTS: { value: VideoConfig["export"]; label: string }[] = [
   { value: "mp4", label: "MP4" },
@@ -79,8 +84,23 @@ const draftKey = (c: VideoConfig) =>
 export function Editor({ variant = "editor" }: { variant?: "editor" | "template" }) {
   const template = variant === "template";
   const { t } = useTranslation();
-  const { config, configError, missing, setConfig, setNested, panel, setPanel, appConfig, selectedAyah, setSelectedAyah, setProject, projectId, lang } =
-    useEditor();
+  const {
+    config,
+    configError,
+    missing,
+    setConfig,
+    setNested,
+    panel,
+    setPanel,
+    appConfig,
+    selectedAyah,
+    setSelectedAyah,
+    setProject,
+    project,
+    lang,
+    newVideo,
+    restore,
+  } = useEditor();
 
   const surahs = useSurahs();
   const divisionTitle = useDivisionTitle();
@@ -95,11 +115,15 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [draftError, setDraftError] = useState<string>();
   const { jobs, upsert } = useJobs();
   const [dismissedResult, setDismissedResult] = useState<string>();
-  const [status, setStatus] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const library = useBackgroundLibrary(panel === "background");
   const composeAbort = useRef<AbortController | null>(null);
+  /** Set when the user asked to play; returning to a composed video by editing must not start it. */
+  const playWhenComposed = useRef(false);
   const stage = useRef<HTMLDivElement>(null);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const player = useRef<PlayerRef>(null);
@@ -181,6 +205,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const isComposed = composed?.key === fullKey && !missing.reciter;
   useEffect(() => {
     composeAbort.current?.abort();
+    playWhenComposed.current = false;
   }, [fullKey]);
 
   const liveTimeline = useMemo(() => {
@@ -195,7 +220,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       ? { ...draft, timeline: liveTimeline, config, warnings: [...new Set([...draft.warnings, ...liveTimeline.warnings])] }
       : undefined;
 
-  // Composed: start from the selected ayah. Back to live (any edit): stop, so nothing plays without controls.
+  // Composed: go to the selected ayah, and play if that was asked for. Back to live (any edit): stop, so nothing plays without controls.
   useEffect(() => {
     const p = player.current;
     if (!p) return;
@@ -205,12 +230,20 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     }
     const from = composed.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
     p.seekTo(from ? restFrame(from) : 0);
-    p.play();
+    if (playWhenComposed.current) p.play();
+    playWhenComposed.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isComposed]);
 
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
+    const tab = activeTab.current?.getBoundingClientRect();
+    const bar = activeTab.current?.parentElement;
+    if (!tab || !bar) return;
+    // Scrolls the tab bar only; scrollIntoView would also move the page.
+    const edges = bar.getBoundingClientRect();
+    if (tab.left < edges.left) bar.scrollLeft += tab.left - edges.left;
+    else if (tab.right > edges.right) bar.scrollLeft += tab.right - edges.right;
   }, [panel]);
 
   const slides = shown?.timeline.slides;
@@ -237,6 +270,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const totalSeconds = slides?.reduce((sum, s) => sum + s.durationInSeconds, 0) ?? 0;
 
   const name = projectName(config);
+  const dirty = isDirty({ config, project });
   const multiSurah = spansSurahs(config);
   const division = divisionTitle(config);
   const slideRef = (s: { ayah: { surah?: number; number: number } }) => ({ surah: s.ayah.surah ?? config.surah, ayah: s.ayah.number });
@@ -270,7 +304,10 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     setComposing(true);
     setError(undefined);
     try {
-      setComposed({ key, result: await api.preview(config, ac.signal) });
+      const result = await api.preview(config, ac.signal);
+      if (ac.signal.aborted) return;
+      playWhenComposed.current = true;
+      setComposed({ key, result });
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError((e as Error).message);
     } finally {
@@ -283,14 +320,63 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     upsert(await api.createJob(config));
   };
 
-  const saveProject = async () => {
-    const p =
-      appConfig?.storageMode === "browser"
-        ? await browserStore.saveProject({ id: projectId, config })
-        : await api.saveProject({ id: projectId, config });
-    setProject(p.name, p.id);
-    setStatus(t("saved"));
-    setTimeout(() => setStatus(undefined), 2000);
+  const items = savedItems(appConfig?.storageMode);
+
+  /** Updates the open project in place. Undo puts back the stored row it replaced. */
+  const updateProject = async (open: OpenProject) => {
+    const current = config;
+    setSaving(true);
+    try {
+      const before = (await items.listProjects()).find((x) => x.id === open.id);
+      const p = await items.saveProject(before ? { id: open.id, config: current } : { title: open.title, config: current });
+      // Another video may have been opened while this one was saving.
+      if (editorStore.getState().project?.id === open.id) setProject({ id: p.id, title: p.title ?? null, saved: current });
+      if (!before || p.id !== open.id) {
+        showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
+        return;
+      }
+      showToast(t("projectUpdated", { name: projectLabel(p, surahs, lang) }), {
+        undo: async () => {
+          const latest = (await items.listProjects()).find((x) => x.id === open.id);
+          if (!latest) return;
+          await items.putProject({ ...before, title: latest.title });
+          const now = editorStore.getState();
+          const cur = now.project;
+          if (cur?.id === open.id) now.setProject({ ...cur, saved: open.saved });
+        },
+      });
+    } catch (e) {
+      showToast((e as Error).message, { error: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onSave = () => {
+    if (project) void updateProject(project);
+    else setNaming(true);
+  };
+
+  const saveNamed = async (title: string) => {
+    const before = editorStore.getState();
+    const p = await items.saveProject({ title, config: before.config });
+    const now = editorStore.getState();
+    // Another video may have been opened while this one was saving.
+    if (now.config === before.config && now.project?.id === before.project?.id) {
+      setProject({ id: p.id, title: p.title ?? null, saved: before.config });
+    }
+    showToast(t("projectSaved", { name: projectLabel(p, surahs, lang) }));
+  };
+
+  /** Starts a fresh video from the default preset. Undo brings back the current one when it had unsaved work. */
+  const startNew = async () => {
+    const fallback = await defaultPreset(appConfig?.storageMode).catch((e: Error) => {
+      showToast(e.message, { error: true });
+      return undefined;
+    });
+    const snapshot = takeSnapshot(editorStore.getState());
+    newVideo(fallback?.settings);
+    if (hasUnsavedWork(snapshot)) showToast(t("newVideoStarted"), { undo: () => undoTo(editorStore, snapshot) });
   };
 
   const applyMedia = (m: MediaResult) => {
@@ -479,7 +565,15 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       <section className="inspector">
         <div className="tool-tabs" role="tablist" aria-label={t("tools")}>
           {TABS.map((tab) => (
-            <button key={tab} type="button" role="tab" aria-selected={panel === tab} className={panel === tab ? "on" : ""} onClick={() => setPanel(tab)}>
+            <button
+              key={tab}
+              ref={panel === tab ? activeTab : undefined}
+              type="button"
+              role="tab"
+              aria-selected={panel === tab}
+              className={panel === tab ? "on" : ""}
+              onClick={() => setPanel(tab)}
+            >
               {t(tab === "background" ? "background" : `tab_${tab}`)}
             </button>
           ))}
@@ -520,23 +614,19 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   />
                 </div>
                 {highlightBlocker ? <p className="field-hint">{highlightBlocker}</p> : null}
-                <Field label={t("tafsir")}>
-                  <Select value={config.tafsir ?? ""} onChange={(e) => setConfig({ tafsir: e.target.value || null })}>
-                    <option value="">{t("none")}</option>
-                    {config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir) ? (
-                      <option value={config.tafsir}>{config.tafsir}</option>
-                    ) : null}
-                    {groupBy(tafsirs, (x) => languageName(x.language, lang)).map(([group, items]) => (
-                      <optgroup key={group} label={group}>
-                        {items.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </Select>
-                </Field>
+                <SearchSelect
+                  label={t("tafsir")}
+                  value={config.tafsir ?? ""}
+                  placeholder={t("none")}
+                  options={[
+                    { value: "", label: t("none") },
+                    ...(config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir)
+                      ? [{ value: config.tafsir, label: config.tafsir }]
+                      : []),
+                    ...tafsirs.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
+                  ]}
+                  onChange={(v) => setConfig({ tafsir: v || null })}
+                />
                 {config.tafsir ? (
                   <Slider
                     label={t("tafsirFontSize")}
@@ -546,23 +636,19 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     onChange={(tafsirFontSize) => style({ tafsirFontSize })}
                   />
                 ) : null}
-                <Field label={t("translation")}>
-                  <Select value={config.translation ?? ""} onChange={(e) => setConfig({ translation: e.target.value || null })}>
-                    <option value="">{t("none")}</option>
-                    {config.translation && translations.length && !translations.some((x) => x.id === config.translation) ? (
-                      <option value={config.translation}>{config.translation}</option>
-                    ) : null}
-                    {groupBy(translations, (x) => languageName(x.language, lang)).map(([group, items]) => (
-                      <optgroup key={group} label={group}>
-                        {items.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </Select>
-                </Field>
+                <SearchSelect
+                  label={t("translation")}
+                  value={config.translation ?? ""}
+                  placeholder={t("none")}
+                  options={[
+                    { value: "", label: t("none") },
+                    ...(config.translation && translations.length && !translations.some((x) => x.id === config.translation)
+                      ? [{ value: config.translation, label: config.translation }]
+                      : []),
+                    ...translations.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
+                  ]}
+                  onChange={(v) => setConfig({ translation: v || null })}
+                />
                 <Field label={t("basmala")} hint={t("basmalaHint")}>
                   <Select value={config.basmala} onChange={(e) => setConfig({ basmala: e.target.value as VideoConfig["basmala"] })}>
                     <option value="none">{t("none")}</option>
@@ -586,26 +672,23 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
           {panel === "recitation" && (
             <div className="fields">
-              <Field label={t("reciter")}>
-                <Select value={missing.reciter ? "" : config.reciter} onChange={(e) => setConfig({ reciter: e.target.value })}>
-                  {missing.reciter ? (
-                    <option value="" disabled>
-                      {t("chooseReciter")}
-                    </option>
-                  ) : reciters.length && !reciters.some((r) => r.id === config.reciter) ? (
-                    <option value={config.reciter}>{config.reciter}</option>
-                  ) : null}
-                  {groupBy(reciters, (r) => (r.hasWordTimings ? t("recitersTimed") : t("recitersOther"))).map(([group, items]) => (
-                    <optgroup key={group} label={group}>
-                      {items.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {(lang === "ar" && r.nameAr) || r.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </Select>
-              </Field>
+              <SearchSelect
+                label={t("reciter")}
+                value={missing.reciter ? "" : config.reciter}
+                placeholder={t("chooseReciter")}
+                options={[
+                  ...(!missing.reciter && reciters.length && !reciters.some((r) => r.id === config.reciter)
+                    ? [{ value: config.reciter, label: config.reciter }]
+                    : []),
+                  ...reciters.map((r) => ({
+                    value: r.id,
+                    label: (lang === "ar" && r.nameAr) || r.name,
+                    group: r.hasWordTimings ? t("recitersTimed") : t("recitersOther"),
+                    keywords: `${r.name} ${r.nameAr ?? ""}`,
+                  })),
+                ]}
+                onChange={(reciter) => setConfig({ reciter })}
+              />
 
               <Section title={t("pacing")}>
                 <Segmented
@@ -935,6 +1018,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
               )}
             </div>
           )}
+
+          {panel === "presets" && <PresetsPanel />}
         </div>
       </section>
 
@@ -977,47 +1062,74 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
               </>
             ) : (
               <span className="project-name" title={missing.surah ? undefined : name}>
-                {status ??
-                  (missing.surah ? (
-                    <span className="project-sub">{t("startTitle")}</span>
-                  ) : (
-                    <>
-                      {division ? <strong>{division} </strong> : null}
-                      <bdi dir={lang === "ar" ? "rtl" : "ltr"}>{rangeText(config, surahs, lang)}</bdi>
-                      <span className="project-sub">
-                        {missing.reciter
-                          ? t("needReciter")
-                          : job?.status === "failed"
-                            ? `${t("status_failed")}: ${job.error ?? ""}`
-                            : `${t(config.mode)} · ${config.aspectRatio}`}
-                        {othersActive ? (
-                          <Link className="queue-link" to="/renders">
-                            {t("otherRenders", { n: othersActive })}
-                          </Link>
-                        ) : null}
-                      </span>
-                    </>
-                  ))}
+                {missing.surah ? (
+                  <span className="project-sub">{t("startTitle")}</span>
+                ) : (
+                  <>
+                    {project?.title ? <strong dir="auto">{project.title} </strong> : null}
+                    {division ? <strong>{division} </strong> : null}
+                    <bdi dir={lang === "ar" ? "rtl" : "ltr"}>{rangeText(config, surahs, lang)}</bdi>
+                    <span className="project-sub">
+                      {missing.reciter
+                        ? t("needReciter")
+                        : job?.status === "failed"
+                          ? `${t("status_failed")}: ${job.error ?? ""}`
+                          : `${t(config.mode)} · ${config.aspectRatio}`}
+                      {dirty ? ` · ${t("unsavedChanges")}` : null}
+                      {othersActive ? (
+                        <Link className="queue-link" to="/renders">
+                          {t("otherRenders", { n: othersActive })}
+                        </Link>
+                      ) : null}
+                    </span>
+                  </>
+                )}
               </span>
             )}
           </div>
           {template ? null : (
             <>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                aria-label={t("newVideo")}
+                title={t("newVideo")}
+                onClick={() => void startNew()}
+              >
+                <Icon name="plus" size={18} />
+                <span className="hide-xs">{t("newVideo")}</span>
+              </button>
               {rendering ? (
                 <button type="button" className="btn btn-quiet" onClick={() => void api.cancelJob(rendering.id).then(upsert)}>
                   {t("cancel")}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  aria-label={t("saveProject")}
-                  disabled={!ready}
-                  onClick={() => void saveProject().catch((e: Error) => setError(e.message))}
-                >
-                  <Icon name="save" size={18} />
-                  <span className="hide-xs">{t("saveProject")}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    aria-label={t("saveProject")}
+                    title={t("saveProject")}
+                    disabled={!ready || saving}
+                    onClick={onSave}
+                  >
+                    <Icon name="save" size={18} />
+                    <span className="hide-xs">{t("saveProject")}</span>
+                  </button>
+                  {project ? (
+                    <button
+                      type="button"
+                      className="btn btn-quiet"
+                      aria-label={t("saveAsNew")}
+                      title={t("saveAsNew")}
+                      disabled={!ready || saving}
+                      onClick={() => setNaming(true)}
+                    >
+                      <Icon name="copy" size={18} />
+                      <span className="hide-xs">{t("saveAsNew")}</span>
+                    </button>
+                  ) : null}
+                </>
               )}
               <span className="select export-select">
                 <select aria-label={t("exportFormat")} value={config.export} onChange={(e) => setConfig({ export: e.target.value as VideoConfig["export"] })}>
@@ -1041,6 +1153,17 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
           )}
         </div>
       </footer>
+
+      {naming ? (
+        <NameDialog
+          title={project ? t("saveAsNew") : t("saveProjectTitle")}
+          label={t("name")}
+          initial={rangeText(config, surahs, lang)}
+          action={project ? t("saveAsNew") : t("saveProject")}
+          onSubmit={saveNamed}
+          onClose={() => setNaming(false)}
+        />
+      ) : null}
 
       {fullscreenPreview
         ? createPortal(

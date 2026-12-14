@@ -3,23 +3,29 @@ import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   PLATFORMS,
+  presetSettings,
   seriesUnits,
+  stableStringify,
   unitsToQueue,
   type BackgroundPlan,
   type PlatformId,
+  type PresetSettings,
   type Project,
   type Series,
+  type SeriesUnit,
   type SeriesUnitKind,
   type UnitSelect,
 } from "@autoayah/core";
 import { api, type MediaResult } from "../api";
 import { Field, Segmented } from "../components/controls";
+import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { NeedsDb } from "../components/NeedsDb";
+import { defaultPreset } from "../savedItems";
 import { EditorStoreContext, createEditorStore, useEditor } from "../store";
-import { localDigits, useDivisions, useSurahs } from "../surahs";
+import { localDigits, projectLabel, useDivisions, useSurahs } from "../surahs";
 
 const KINDS: SeriesUnitKind[] = ["surah", "juz", "hizb", "rub", "page", "manzil", "chunk"];
 const kindLabel = (kind: SeriesUnitKind) => (kind === "chunk" ? "kind_chunk" : `kind_${kind}`);
@@ -67,12 +73,14 @@ function AutomationBody() {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const loadedId = useRef<string | null>(null);
+  /** The first unit's range, re-applied after a reset since the plan effect only runs when the plan changes. */
+  const firstRange = useRef<SeriesUnit["range"] | undefined>(undefined);
 
   const reload = () => api.series().then(setSeries).catch((e: Error) => setError(e.message));
 
   useEffect(() => {
     void reload();
-    void api.projects().then(setProjects).catch(() => undefined);
+    void api.listProjects().then(setProjects).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -83,6 +91,36 @@ function AutomationBody() {
   useEffect(() => {
     if (series && id && !series.some((s) => s.id === id)) setId(null);
   }, [series, id]);
+
+  useEffect(() => {
+    // A new series starts clean, from the default preset when there is one.
+    if (id) return;
+    const reset = (settings?: PresetSettings) => {
+      store.getState().newVideo(settings);
+      if (firstRange.current) store.getState().setConfig(firstRange.current);
+    };
+    reset();
+    setName("");
+    setBgMode("template");
+    const fresh = () => {
+      const { config, missing } = store.getState();
+      return stableStringify(presetSettings(config, !missing.reciter));
+    };
+    const before = fresh();
+    let live = true;
+    defaultPreset(appConfig?.storageMode)
+      .then((fallback) => {
+        if (live && fallback && fresh() === before) reset(fallback.settings);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // Undo of an earlier series must not put its template into this one.
+  useEffect(() => () => dismissToasts(store), [id, store]);
 
   useEffect(() => {
     if (!id) {
@@ -143,6 +181,7 @@ function AutomationBody() {
 
   useEffect(() => {
     const first = plan.queue[0] ?? units[0];
+    firstRange.current = first?.range;
     if (first) store.getState().setConfig(first.range);
   }, [plan, units, store]);
 
@@ -206,7 +245,7 @@ function AutomationBody() {
   };
 
   const remove = async () => {
-    if (!id || !confirm(t("deleteSeriesConfirm"))) return;
+    if (!id || !(await askConfirm({ title: t("deleteSeriesConfirm"), text: t("cannotUndo"), action: t("delete") }))) return;
     await api.deleteSeries(id);
     loadedId.current = null;
     setId(null);
@@ -256,7 +295,7 @@ function AutomationBody() {
               <option value="">{t("choose")}</option>
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
-                  {project.name}
+                  {projectLabel(project, surahs, lang)}
                 </option>
               ))}
             </select>

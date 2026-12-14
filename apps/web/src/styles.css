@@ -184,6 +184,22 @@ input[type="number"] {
   background: var(--surface-2);
 }
 
+.icon-btn.is-on {
+  color: var(--saffron);
+}
+
+.icon-btn.is-on svg {
+  fill: currentColor;
+}
+
+[data-theme="light"] .icon-btn.is-on {
+  color: #8a5a00;
+}
+
+.icon-btn.danger {
+  color: var(--tomato);
+}
+
 .lang-btn {
   font-size: 15px;
   font-weight: 600;
@@ -347,6 +363,20 @@ input[type="number"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+@media (max-width: 639px) {
+  .action-row {
+    flex-wrap: wrap;
+  }
+
+  .action-info {
+    flex-basis: 100%;
+  }
+
+  .action-row .hide-xs {
+    display: none;
+  }
 }
 
 .project-name {
@@ -742,6 +772,8 @@ input[type="number"] {
   display: flex;
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tool-tabs button {
@@ -1294,6 +1326,119 @@ input[type="range"]::-moz-range-thumb {
   padding: 0 12px;
 }
 
+/* ---------- searchable select ---------- */
+
+.search-trigger {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 12px 38px;
+  font: inherit;
+  font-size: 16px;
+  text-align: start;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.search-trigger::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: 15px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.6px solid var(--muted);
+  border-bottom: 1.6px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+
+.search-trigger:focus-visible {
+  outline-offset: 0;
+  border-color: var(--turq);
+}
+
+.search-trigger-value {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-trigger-value.is-placeholder {
+  color: var(--muted);
+}
+
+.search-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.search-list {
+  position: relative;
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  outline: none;
+}
+
+.search-group {
+  padding: 8px 10px 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.search-option {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 10px;
+  font-size: 15px;
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.search-option.is-active {
+  background: var(--turq-soft);
+  outline: 2px solid var(--turq);
+  outline-offset: -2px;
+}
+
+.search-option[aria-selected="true"] {
+  color: var(--turq);
+  font-weight: 600;
+}
+
+[data-theme="light"] .search-option[aria-selected="true"] {
+  color: #0b6b60;
+}
+
+.search-list[hidden] {
+  display: none;
+}
+
+.search-empty {
+  padding: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.search-empty:empty {
+  display: none;
+}
+
 .media-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1451,6 +1596,12 @@ input[type="range"]::-moz-range-thumb {
 
 .list-open:hover .surah-en {
   color: var(--turq);
+}
+
+.project-title {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .list-actions {
@@ -2380,6 +2531,153 @@ input[type="range"]::-moz-range-thumb {
   white-space: nowrap;
 }
 
+.modal {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+/* The padding sits inside, so a click on the dialog element itself is a click on its backdrop. */
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+}
+
+.modal::backdrop {
+  background: rgb(6 14 22 / 0.66);
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.preset-wide {
+  width: 100%;
+}
+
+.preset-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.preset-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+[data-theme="light"] .preset-top .pill {
+  color: #0b6b60;
+}
+
+.preset-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.toast-region {
+  position: fixed;
+  inset-inline: 16px;
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+@media (min-width: 900px) {
+  .toast-region {
+    bottom: 24px;
+  }
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 480px;
+  padding-block: 10px;
+  padding-inline: 16px 10px;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+
+.toast-key {
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  padding-inline: 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  direction: ltr;
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toast-key {
+    display: inline-block;
+  }
+}
+
+.toast.is-error {
+  color: var(--tomato);
+  background: color-mix(in srgb, var(--tomato) 12%, var(--surface));
+}
+
+[data-theme="light"] .toast.is-error {
+  color: #a8321f;
+}
+
 /* ---------- published page ---------- */
 
 .pub-tools {
@@ -2609,13 +2907,6 @@ input[type="range"]::-moz-range-thumb {
       "actions";
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-/* Deleting removes the files too, so the button asks first and holds the question for a few seconds. */
-.btn.danger.is-armed {
-  border-color: var(--tomato);
-  background: color-mix(in srgb, var(--tomato) 14%, transparent);
-  font-weight: 600;
 }
 
 /* ---------- publish sheet: the YouTube card before posting ---------- */
