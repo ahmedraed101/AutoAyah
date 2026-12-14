@@ -63,8 +63,10 @@ ensureDataDirs(env.dataDir);
 mkdirSync(env.outDir, { recursive: true });
 
 const db = openDb(env.dbPath);
-const store = new DbStore(db, env.APP_SECRET);
+db.rebaseOutputPaths(env.outDir);
+const store = new DbStore(db, env.APP_SECRET, env.fileSecret ? [env.fileSecret] : []);
 if (!env.secretFromEnv) store.migrateSecret(LEGACY_DEFAULT_SECRET);
+store.warnIfUnreadable();
 // Verdicts recorded while the detector was unavailable were never checked; drop them so they get re-checked.
 db.deleteVerdictsByMethod("unchecked");
 const cache = createFsCache(env.dataDir);

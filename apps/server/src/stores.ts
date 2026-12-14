@@ -15,10 +15,40 @@ export type ApiKeys = {
 };
 
 export class DbStore {
+  private secrets: string[];
+  private writeSecret: string;
+
   constructor(
     private db: Db,
     private appSecret: string,
-  ) {}
+    otherSecrets: string[] = [],
+  ) {
+    this.secrets = [...new Set([appSecret, ...otherSecrets])];
+    // Keys stay under the secret they were saved with, so local and Docker runs can both read them.
+    const writable = (key: string) => this.secrets.find((s) => this.open(key, [s]) !== null);
+    this.writeSecret = writable("api_keys") ?? writable("google_tokens") ?? appSecret;
+  }
+
+  /** The value under `key` and the secret that opened it, trying each candidate in order. */
+  private open<T>(key: string, candidates = this.secrets): { secret: string; value: T } | null {
+    const row = this.db.getSecret(key);
+    if (!row) return null;
+    for (const secret of candidates) {
+      try {
+        return { secret, value: JSON.parse(decrypt(secret, row.value_enc)) as T };
+      } catch {
+        /* not this secret */
+      }
+    }
+    return null;
+  }
+
+  /** Call after the legacy migration: saved keys that no known secret opens are reported. */
+  warnIfUnreadable() {
+    if (this.db.getSecret("api_keys") && !this.open("api_keys")) {
+      console.warn("[autoayah] Saved API keys can't be read with the current APP_SECRET. Saving keys in Settings will replace them.");
+    }
+  }
 
   private toProject(p: ProjectRow): Project {
     return {
@@ -146,26 +176,14 @@ export class DbStore {
   }
 
   getKeys(): ApiKeys {
-    const row = this.db.getSecret("api_keys");
-    if (!row) return {};
-    try {
-      return JSON.parse(decrypt(this.appSecret, row.value_enc)) as ApiKeys;
-    } catch {
-      return {};
-    }
+    return this.open<ApiKeys>("api_keys")?.value ?? {};
   }
 
   /** Re-encrypt keys saved under a previous secret (e.g. the old built-in default). */
   migrateSecret(previousSecret: string) {
     if (previousSecret === this.appSecret) return;
     const row = this.db.getSecret("api_keys");
-    if (!row) return;
-    try {
-      decrypt(this.appSecret, row.value_enc);
-      return;
-    } catch {
-      /* not readable with the current secret */
-    }
+    if (!row || this.open("api_keys")) return;
     try {
       this.setKeys(JSON.parse(decrypt(previousSecret, row.value_enc)) as ApiKeys);
     } catch {
@@ -178,19 +196,13 @@ export class DbStore {
   }
 
   getJson<T>(key: string): T | null {
-    const row = this.db.getSecret(key);
-    if (!row) return null;
-    try {
-      return JSON.parse(decrypt(this.appSecret, row.value_enc)) as T;
-    } catch {
-      return null;
-    }
+    return this.open<T>(key)?.value ?? null;
   }
 
   setJson(key: string, value: unknown) {
     this.db.upsertSecret({
       key,
-      value_enc: encrypt(this.appSecret, JSON.stringify(value)),
+      value_enc: encrypt(this.writeSecret, JSON.stringify(value)),
       updated_at: new Date().toISOString(),
     });
   }

@@ -218,6 +218,37 @@ export class Db {
     for (const id of ids) stmt.run(id);
   }
 
+  /** Finished files always sit directly in the output folder, so their stored absolute paths follow it when the data folder moves. */
+  rebaseOutputPaths(outDir: string): number {
+    const rows = this.raw
+      .prepare("SELECT id, output_paths_json FROM jobs WHERE output_paths_json IS NOT NULL")
+      .all() as { id: string; output_paths_json: string }[];
+    const update = this.raw.prepare("UPDATE jobs SET output_paths_json = ? WHERE id = ?");
+    let changed = 0;
+    this.raw.exec("BEGIN");
+    try {
+      for (const row of rows) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(row.output_paths_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(parsed) || !parsed.every((p) => typeof p === "string")) continue;
+        const paths = parsed as string[];
+        const rebased = paths.map((p) => path.join(outDir, path.basename(p)));
+        if (rebased.every((p, i) => p === paths[i])) continue;
+        update.run(JSON.stringify(rebased), row.id);
+        changed++;
+      }
+      this.raw.exec("COMMIT");
+    } catch (e) {
+      this.raw.exec("ROLLBACK");
+      throw e;
+    }
+    return changed;
+  }
+
   deleteVerdictsByMethod(method: string) {
     this.raw.prepare("DELETE FROM media_verdicts WHERE method = ?").run(method);
   }

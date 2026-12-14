@@ -179,3 +179,49 @@ describe("DbStore presets", () => {
     expect(presets.find((p) => p.id === b.id)?.isDefault).toBe(false);
   });
 });
+
+describe("DbStore secrets", () => {
+  it("reads keys saved under another secret listed in otherSecrets", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "a").setKeys({ pexels: "p" });
+    expect(new DbStore(db, "b", ["a"]).getKeys()).toEqual({ pexels: "p" });
+  });
+
+  it("keeps keys readable with the old secret after saving through the new one", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "a").setKeys({ pexels: "p" });
+    new DbStore(db, "b", ["a"]).setKeys({ pexels: "q" });
+    expect(new DbStore(db, "a").getKeys()).toEqual({ pexels: "q" });
+  });
+
+  it("returns nothing when only an unknown secret is configured", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "a").setKeys({ pexels: "p" });
+    new DbStore(db, "a").setJson("google_tokens", { refreshToken: "r" });
+    const alone = new DbStore(db, "b");
+    expect(alone.getKeys()).toEqual({});
+    expect(alone.getJson("api_keys")).toBeNull();
+    expect(alone.getJson("google_tokens")).toBeNull();
+  });
+
+  it("writes with the configured secret when nothing is saved yet", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "b", ["a"]).setKeys({ pexels: "x" });
+    expect(new DbStore(db, "b").getKeys()).toEqual({ pexels: "x" });
+    expect(new DbStore(db, "a").getKeys()).toEqual({});
+  });
+
+  it("writes google_tokens with the secret that already opens api_keys", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "a").setKeys({ pexels: "x" });
+    new DbStore(db, "b", ["a"]).setJson("google_tokens", { refreshToken: "r" });
+    expect(new DbStore(db, "a").getJson("google_tokens")).toEqual({ refreshToken: "r" });
+  });
+
+  it("migrateSecret moves keys saved under a legacy secret", () => {
+    const db = openTestDb(makeDbPath());
+    new DbStore(db, "legacy").setKeys({ pexels: "old" });
+    new DbStore(db, "new").migrateSecret("legacy");
+    expect(new DbStore(db, "new").getKeys()).toEqual({ pexels: "old" });
+  });
+});

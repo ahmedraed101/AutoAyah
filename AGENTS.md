@@ -45,7 +45,7 @@ pnpm --filter @autoayah/cli start doctor
 
 See `.env.example`. `APP_MODE=self_hosted` (default) stores keys/projects in SQLite. `APP_MODE=hosted` stores them in the browser and enables optional limits.
 
-`APP_SECRET` is optional (auto-generated into `data/.secret`). All runtime data — SQLite DB, cache, renders, uploads, generated ambience — lives in `DATA_DIR` (default `./data` at the repo root).
+`APP_SECRET` is optional (auto-generated into `data/.secret`). Keys already saved keep the secret they were saved with, so setting `APP_SECRET` later does not lock you out as long as `data/.secret` is still there. All runtime data — SQLite DB, cache, renders, uploads, generated ambience — lives in `DATA_DIR` (default `./data` at the repo root).
 
 ## Agent access
 
