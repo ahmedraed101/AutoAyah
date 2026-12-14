@@ -20,6 +20,8 @@ export function createFsCache(dataDir: string): CacheStore {
       index = {};
     }
   }
+  // Stored paths are absolute; the data folder may have moved since, e.g. from a local run to Docker.
+  for (const entry of Object.values(index)) entry.path = path.join(root, entry.kind, path.basename(entry.path));
 
   let flushTimer: NodeJS.Timeout | null = null;
   const saveNow = () => {
@@ -44,7 +46,12 @@ export function createFsCache(dataDir: string): CacheStore {
 
   const store: CacheStore = {
     async get(key) {
-      return index[key] ?? null;
+      const entry = index[key];
+      if (!entry) return null;
+      if (existsSync(entry.path)) return entry;
+      delete index[key];
+      saveSoon();
+      return null;
     },
     async put(entry) {
       const now = new Date().toISOString();
@@ -83,13 +90,8 @@ export function createFsCache(dataDir: string): CacheStore {
       return Object.values(index).reduce((s, e) => s + (e.size || 0), 0);
     },
     async readFile(key) {
-      const entry = index[key];
+      const entry = await store.get(key);
       if (!entry) return null;
-      if (!existsSync(entry.path)) {
-        delete index[key];
-        saveSoon();
-        return null;
-      }
       await store.touch(key);
       return readFileSync(entry.path);
     },

@@ -120,6 +120,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const library = useBackgroundLibrary(panel === "background");
   const composeAbort = useRef<AbortController | null>(null);
+  /** Set when the user asked to play; returning to a composed video by editing must not start it. */
+  const playWhenComposed = useRef(false);
   const stage = useRef<HTMLDivElement>(null);
   const activeTab = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -203,6 +205,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const isComposed = composed?.key === fullKey && !missing.reciter;
   useEffect(() => {
     composeAbort.current?.abort();
+    playWhenComposed.current = false;
   }, [fullKey]);
 
   const liveTimeline = useMemo(() => {
@@ -217,7 +220,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       ? { ...draft, timeline: liveTimeline, config, warnings: [...new Set([...draft.warnings, ...liveTimeline.warnings])] }
       : undefined;
 
-  // Composed: start from the selected ayah. Back to live (any edit): stop, so nothing plays without controls.
+  // Composed: go to the selected ayah, and play if that was asked for. Back to live (any edit): stop, so nothing plays without controls.
   useEffect(() => {
     const p = player.current;
     if (!p) return;
@@ -227,7 +230,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     }
     const from = composed.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
     p.seekTo(from ? restFrame(from) : 0);
-    p.play();
+    if (playWhenComposed.current) p.play();
+    playWhenComposed.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isComposed]);
 
@@ -300,7 +304,10 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     setComposing(true);
     setError(undefined);
     try {
-      setComposed({ key, result: await api.preview(config, ac.signal) });
+      const result = await api.preview(config, ac.signal);
+      if (ac.signal.aborted) return;
+      playWhenComposed.current = true;
+      setComposed({ key, result });
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError((e as Error).message);
     } finally {
