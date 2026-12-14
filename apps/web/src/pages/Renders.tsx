@@ -7,6 +7,7 @@ import { downloadName, useCaption, videoCaption } from "../caption";
 import { useCatalog } from "../catalog";
 import { CaptionCopy } from "../components/Caption";
 import { ConfigSummary, useDifferences } from "../components/ConfigSummary";
+import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
@@ -42,7 +43,6 @@ export function Renders() {
   const [limit, setLimit] = useState(PAGE);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
-  const [armDelete, setArmDelete] = useState(false);
   const latest = useRef(jobs);
   useEffect(() => {
     latest.current = jobs;
@@ -136,25 +136,29 @@ export function Renders() {
   const resetView = () => {
     setLimit(PAGE);
     setSel(new Set());
-    setArmDelete(false);
   };
 
   const act = (action: Promise<unknown>) => void action.then(load).catch((e: Error) => setError(e.message));
 
   const selected = shown.filter((job) => sel.has(job.id));
-  const bulk = async (action: (job: Job) => Promise<unknown>) => {
+  const bulk = async (action: (job: Job) => Promise<unknown>, targets: Job[] = selected) => {
     setBusy(true);
     setError(undefined);
     try {
-      for (const job of selected) await action(job);
+      for (const job of targets) await action(job);
       setSel(new Set());
-      setArmDelete(false);
       await load();
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+  /** Deletes exactly the renders the dialog counted, even if the selection changes while it is open. */
+  const bulkDelete = async () => {
+    const targets = selected;
+    if (!(await askConfirm({ title: t("confirmDeleteVideos", { n: targets.length }), text: t("cannotUndo"), action: t("delete") }))) return;
+    await bulk((job) => api.deleteJob(job.id), targets);
   };
   const bulkDownload = () => {
     for (const job of selected) {
@@ -274,22 +278,10 @@ export function Renders() {
                     {t("retry")}
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className={`btn btn-quiet${armDelete ? " danger is-armed" : ""}`}
-                  disabled={busy}
-                  onClick={() => (armDelete ? void bulk((job) => api.deleteJob(job.id)) : setArmDelete(true))}
-                >
-                  {armDelete ? t("confirmDeleteCount", { n: sel.size }) : t("delete")}
+                <button type="button" className="btn btn-quiet danger" disabled={busy} onClick={() => void bulkDelete()}>
+                  {t("delete")}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-quiet"
-                  onClick={() => {
-                    setSel(new Set());
-                    setArmDelete(false);
-                  }}
-                >
+                <button type="button" className="btn btn-quiet" onClick={() => setSel(new Set())}>
                   {t("clear")}
                 </button>
               </div>
@@ -381,20 +373,11 @@ function RenderRow({
 }) {
   const { t } = useTranslation();
   const caption = useCaption(job.config);
-  /** Deleting also removes the files, so the button asks first and holds the question for a few seconds. */
-  const [armed, setArmed] = useState(false);
-  const disarm = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(disarm.current), []);
 
-  const askDelete = () => {
-    clearTimeout(disarm.current);
-    if (armed) {
-      setArmed(false);
-      onAction(api.deleteJob(job.id));
-      return;
-    }
-    setArmed(true);
-    disarm.current = setTimeout(() => setArmed(false), 4000);
+  /** Deleting also removes the files, so it asks first. */
+  const askDelete = async () => {
+    if (!(await askConfirm({ title: t("confirmDelete", { name: caption.title }), text: t("cannotUndo"), action: t("delete") }))) return;
+    onAction(api.deleteJob(job.id));
   };
 
   const url = job.outputUrl ?? "";
@@ -429,15 +412,9 @@ function RenderRow({
             <span className="label-wide">{t("retry")}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className={`btn btn-quiet danger${armed ? " is-armed" : ""}`}
-          aria-label={armed ? t("confirmDeleteOne") : t("delete")}
-          onBlur={() => setArmed(false)}
-          onClick={askDelete}
-        >
+        <button type="button" className="btn btn-quiet danger" aria-label={t("delete")} onClick={() => void askDelete()}>
           <Icon name="trash" size={18} />
-          <span className={armed ? undefined : "label-wide"}>{armed ? t("confirmDeleteOne") : t("delete")}</span>
+          <span className="label-wide">{t("delete")}</span>
         </button>
       </div>
     </li>

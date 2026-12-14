@@ -14,6 +14,7 @@ import {
 } from "@autoayah/core";
 import { api, type MediaResult } from "../api";
 import { Field, Segmented } from "../components/controls";
+import { askConfirm } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
@@ -224,7 +225,7 @@ function AutomationBody() {
   };
 
   const remove = async () => {
-    if (!id || !confirm(t("deleteSeriesConfirm"))) return;
+    if (!id || !(await askConfirm({ title: t("deleteSeriesConfirm"), text: t("cannotUndo"), action: t("delete") }))) return;
     await api.deleteSeries(id);
     loadedId.current = null;
     setId(null);

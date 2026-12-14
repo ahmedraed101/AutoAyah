@@ -2862,13 +2862,6 @@ input[type="range"]::-moz-range-thumb {
   }
 }
 
-/* Deleting removes the files too, so the button asks first and holds the question for a few seconds. */
-.btn.danger.is-armed {
-  border-color: var(--tomato);
-  background: color-mix(in srgb, var(--tomato) 14%, transparent);
-  font-weight: 600;
-}
-
 /* ---------- publish sheet: the YouTube card before posting ---------- */
 
 .sheet-wide {

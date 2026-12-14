@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type StorageInfo } from "../api";
 import { browserStore } from "../browserStore";
+import { askConfirm } from "../components/Feedback";
 import { useEditor } from "../store";
 
 const EMPTY = {
@@ -49,15 +50,14 @@ function StorageRow({
   onDone: (removed: number) => void;
 }) {
   const { t } = useTranslation();
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const run = async () => {
+    if (!(await askConfirm({ title: t("confirmDelete", { name: `${label} (${value})` }), text: t("cannotUndo"), action: action ?? t("deleteAll") }))) return;
     setBusy(true);
     setError(undefined);
     try {
       const { removed } = await onConfirm();
-      setConfirming(false);
       onDone(removed);
     } catch (e) {
       setError((e as Error).message);
@@ -73,20 +73,9 @@ function StorageRow({
         </span>
         {hint ? <span className="field-hint">{hint}</span> : null}
       </label>
-      {confirming ? (
-        <div className="btn-row">
-          <button type="button" className="btn btn-quiet danger" disabled={busy} onClick={() => void run()}>
-            {t("confirmDeleteCount", { n: count })}
-          </button>
-          <button type="button" className="btn btn-quiet" onClick={() => setConfirming(false)}>
-            {t("cancel")}
-          </button>
-        </div>
-      ) : (
-        <button type="button" className="btn btn-quiet danger" disabled={count === 0} onClick={() => setConfirming(true)}>
-          {action ?? t("deleteAll")}
-        </button>
-      )}
+      <button type="button" className="btn btn-quiet danger" disabled={count === 0 || busy} onClick={() => void run()}>
+        {action ?? t("deleteAll")}
+      </button>
       {error ? <p className="notice error">{error}</p> : null}
     </div>
   );

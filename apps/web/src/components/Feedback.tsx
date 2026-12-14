@@ -111,7 +111,7 @@ function ConfirmDialog({ ask }: { ask: Ask }) {
           <button type="button" className="btn btn-quiet" onClick={() => answer(false)}>
             {t("cancel")}
           </button>
-          <button type="button" className="btn danger" onClick={() => answer(true)}>
+          <button type="button" className="btn btn-quiet danger" onClick={() => answer(true)}>
             {ask.action}
           </button>
         </div>

@@ -6,6 +6,7 @@ import { api } from "../api";
 import { downloadName, useCaption, videoCaption } from "../caption";
 import { useCatalog } from "../catalog";
 import { CaptionCopy } from "../components/Caption";
+import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { NeedsDb } from "../components/NeedsDb";
 import { PublishToYouTube } from "../components/PublishToYouTube";
@@ -45,7 +46,6 @@ function PublishedBody() {
   const [bulkPlatform, setBulkPlatform] = useState<PlatformId>("youtube");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string>();
-  const [armDelete, setArmDelete] = useState(false);
 
   const load = () =>
     void api
@@ -113,18 +113,20 @@ function PublishedBody() {
     }
   };
 
+  /** Deletes exactly the videos the dialog counted, even if the selection changes while it is open. */
   const bulkDelete = async () => {
+    const ids = [...sel];
+    if (!(await askConfirm({ title: t("confirmDeleteVideos", { n: ids.length }), text: t("cannotUndo"), action: t("delete") }))) return;
     setBulkBusy(true);
     setBulkError(undefined);
     try {
-      for (const id of sel) await api.deleteJob(id);
+      for (const id of ids) await api.deleteJob(id);
       setSel(new Set());
       load();
     } catch (e) {
       setBulkError((e as Error).message);
     } finally {
       setBulkBusy(false);
-      setArmDelete(false);
     }
   };
 
@@ -198,10 +200,7 @@ function PublishedBody() {
             <button
               type="button"
               className="btn btn-quiet"
-              onClick={() => {
-                setSel(new Set(shown.map((row) => row.job.id)));
-                setArmDelete(false);
-              }}
+              onClick={() => setSel(new Set(shown.map((row) => row.job.id)))}
             >
               {t("selectShown")}
             </button>
@@ -221,22 +220,10 @@ function PublishedBody() {
             <button type="button" className="btn btn-quiet" disabled={bulkBusy} onClick={() => void bulkMark()}>
               {t("markUploaded")}
             </button>
-            <button
-              type="button"
-              className={`btn btn-quiet${armDelete ? " danger" : ""}`}
-              disabled={bulkBusy}
-              onClick={() => (armDelete ? void bulkDelete() : setArmDelete(true))}
-            >
-              {armDelete ? t("confirmDeleteCount", { n: sel.size }) : t("delete")}
+            <button type="button" className="btn btn-quiet danger" disabled={bulkBusy} onClick={() => void bulkDelete()}>
+              {t("delete")}
             </button>
-            <button
-              type="button"
-              className="btn btn-quiet"
-              onClick={() => {
-                setSel(new Set());
-                setArmDelete(false);
-              }}
-            >
+            <button type="button" className="btn btn-quiet" onClick={() => setSel(new Set())}>
               {t("clear")}
             </button>
           </div>
