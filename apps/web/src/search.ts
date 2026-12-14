@@ -12,6 +12,16 @@ export function videoSearchText(config: VideoConfig, surahs: Surah[], catalog: C
   return plainArabic(`${caption.title} ${surahTitle(surahs, config.surah, "ar")} ${english}`).toLowerCase();
 }
 
+/** Folds spelling people rarely type exactly: tashkeel, tatweel, hamza seats, ta marbuta, alif maqsura and Arabic digits. */
+export const foldText = (s: string) =>
+  plainArabic(s)
+    .replace(/ـ/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .toLowerCase();
+
 /** Every word of the query has to appear. Tashkeel and letter case are ignored on both sides. */
 export function matchesQuery(query: string, text: string): boolean {
   return plainArabic(query)

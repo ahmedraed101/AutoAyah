@@ -29,6 +29,7 @@ import { NameDialog } from "../components/NameDialog";
 import { PresetsPanel } from "../components/PresetsPanel";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } from "../components/controls";
+import { SearchSelect } from "../components/SearchSelect";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
 import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
@@ -37,7 +38,7 @@ import { RangePicker } from "../components/RangePicker";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { useDivisionTitle } from "../components/SurahLabel";
 import { localDigits, projectLabel, rangeText, surahTitle, useSurahs } from "../surahs";
-import { groupBy, languageName } from "../catalog";
+import { languageName } from "../catalog";
 
 type Option = { id: string; name: string; nameAr?: string; language?: string; hasWordTimings?: boolean };
 
@@ -583,23 +584,19 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   />
                 </div>
                 {highlightBlocker ? <p className="field-hint">{highlightBlocker}</p> : null}
-                <Field label={t("tafsir")}>
-                  <Select value={config.tafsir ?? ""} onChange={(e) => setConfig({ tafsir: e.target.value || null })}>
-                    <option value="">{t("none")}</option>
-                    {config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir) ? (
-                      <option value={config.tafsir}>{config.tafsir}</option>
-                    ) : null}
-                    {groupBy(tafsirs, (x) => languageName(x.language, lang)).map(([group, items]) => (
-                      <optgroup key={group} label={group}>
-                        {items.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </Select>
-                </Field>
+                <SearchSelect
+                  label={t("tafsir")}
+                  value={config.tafsir ?? ""}
+                  placeholder={t("none")}
+                  options={[
+                    { value: "", label: t("none") },
+                    ...(config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir)
+                      ? [{ value: config.tafsir, label: config.tafsir }]
+                      : []),
+                    ...tafsirs.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
+                  ]}
+                  onChange={(v) => setConfig({ tafsir: v || null })}
+                />
                 {config.tafsir ? (
                   <Slider
                     label={t("tafsirFontSize")}
@@ -609,23 +606,19 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     onChange={(tafsirFontSize) => style({ tafsirFontSize })}
                   />
                 ) : null}
-                <Field label={t("translation")}>
-                  <Select value={config.translation ?? ""} onChange={(e) => setConfig({ translation: e.target.value || null })}>
-                    <option value="">{t("none")}</option>
-                    {config.translation && translations.length && !translations.some((x) => x.id === config.translation) ? (
-                      <option value={config.translation}>{config.translation}</option>
-                    ) : null}
-                    {groupBy(translations, (x) => languageName(x.language, lang)).map(([group, items]) => (
-                      <optgroup key={group} label={group}>
-                        {items.map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {x.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </Select>
-                </Field>
+                <SearchSelect
+                  label={t("translation")}
+                  value={config.translation ?? ""}
+                  placeholder={t("none")}
+                  options={[
+                    { value: "", label: t("none") },
+                    ...(config.translation && translations.length && !translations.some((x) => x.id === config.translation)
+                      ? [{ value: config.translation, label: config.translation }]
+                      : []),
+                    ...translations.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
+                  ]}
+                  onChange={(v) => setConfig({ translation: v || null })}
+                />
                 <Field label={t("basmala")} hint={t("basmalaHint")}>
                   <Select value={config.basmala} onChange={(e) => setConfig({ basmala: e.target.value as VideoConfig["basmala"] })}>
                     <option value="none">{t("none")}</option>
@@ -649,26 +642,23 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
           {panel === "recitation" && (
             <div className="fields">
-              <Field label={t("reciter")}>
-                <Select value={missing.reciter ? "" : config.reciter} onChange={(e) => setConfig({ reciter: e.target.value })}>
-                  {missing.reciter ? (
-                    <option value="" disabled>
-                      {t("chooseReciter")}
-                    </option>
-                  ) : reciters.length && !reciters.some((r) => r.id === config.reciter) ? (
-                    <option value={config.reciter}>{config.reciter}</option>
-                  ) : null}
-                  {groupBy(reciters, (r) => (r.hasWordTimings ? t("recitersTimed") : t("recitersOther"))).map(([group, items]) => (
-                    <optgroup key={group} label={group}>
-                      {items.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {(lang === "ar" && r.nameAr) || r.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </Select>
-              </Field>
+              <SearchSelect
+                label={t("reciter")}
+                value={missing.reciter ? "" : config.reciter}
+                placeholder={t("chooseReciter")}
+                options={[
+                  ...(!missing.reciter && reciters.length && !reciters.some((r) => r.id === config.reciter)
+                    ? [{ value: config.reciter, label: config.reciter }]
+                    : []),
+                  ...reciters.map((r) => ({
+                    value: r.id,
+                    label: (lang === "ar" && r.nameAr) || r.name,
+                    group: r.hasWordTimings ? t("recitersTimed") : t("recitersOther"),
+                    keywords: `${r.name} ${r.nameAr ?? ""}`,
+                  })),
+                ]}
+                onChange={(reciter) => setConfig({ reciter })}
+              />
 
               <Section title={t("pacing")}>
                 <Segmented
