@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import archiver from "archiver";
 import cookieParser from "cookie-parser";
+import compression from "compression";
 import cors from "cors";
 import express from "express";
 import multer from "multer";
@@ -49,6 +50,7 @@ import { LEGACY_DEFAULT_SECRET, loadEnv } from "./env.js";
 import { errorMessage, handle, notFound } from "./http.js";
 import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, backgroundKey, previewKey } from "./media-library.js";
 import { mountMcp } from "./mcp.js";
+import { outputFiles, thumbRoute } from "./mediaRoutes.js";
 import { openApiSpec } from "./openapi.js";
 import { isTerminal, RenderQueue } from "./queue.js";
 import { SeriesService } from "./series.js";
@@ -197,6 +199,12 @@ if (env.storageMode === "db") {
 
 const app = express();
 app.set("trust proxy", "loopback");
+// Progress streams are text/event-stream and must reach the client as they are written, so they are never buffered.
+app.use(
+  compression({
+    filter: (req, res) => (String(res.getHeader("Content-Type") ?? "").startsWith("text/event-stream") ? false : compression.filter(req, res)),
+  }),
+);
 // The web app is same-origin (served here, or proxied by Vite in dev); other sites must not drive the API from a visitor's browser.
 app.use(cors({ origin: new URL(env.PUBLIC_URL).origin, credentials: true }));
 app.use(express.json({ limit: "2mb" }));
@@ -324,6 +332,15 @@ app.post("/api/jobs/:id/retry", (req, res) => {
   if (!job) return notFound(res);
   res.json(job);
 });
+const thumbsDir = path.join(env.dataDir, "cache", "thumbs");
+mkdirSync(thumbsDir, { recursive: true });
+app.use(
+  thumbRoute({
+    getJob: (id) => queue.get(id),
+    thumbsDir,
+    makeJpeg: (file) => firstFrameJpeg(file, /\.png$/i.test(file) ? 0 : 1, 320).catch(() => firstFrameJpeg(file, 0, 320)),
+  }),
+);
 app.get("/api/jobs/:id/events", (req, res) => {
   const id = req.params.id;
   const current = queue.get(id);
@@ -1012,7 +1029,7 @@ mountMcp(app, {
   publicUrl: env.PUBLIC_URL,
 });
 
-app.use("/out", express.static(env.outDir));
+app.use("/out", outputFiles(env.outDir));
 app.use("/uploads", express.static(path.join(env.dataDir, "uploads"), { setHeaders: (res) => res.setHeader("X-Content-Type-Options", "nosniff") }));
 app.use("/ambience", express.static(ambienceDir, { maxAge: "7d" }));
 const fontsDir = path.resolve(__dirname, "../../../packages/templates/public/fonts");
@@ -1020,8 +1037,17 @@ if (existsSync(fontsDir)) app.use("/fonts", express.static(fontsDir, { maxAge: "
 
 const webDist = path.resolve(__dirname, "../../web/dist");
 if (existsSync(webDist)) {
-  app.use(express.static(webDist));
-  app.get(/^(?!\/api\/|\/out\/|\/mcp|\/openapi|\/uploads|\/ambience|\/fonts|\/media\/).*/, (_req, res) => {
+  // Vite names /assets files by content hash; the entry html, service worker and manifest must always be revalidated.
+  app.use(
+    express.static(webDist, {
+      setHeaders: (res, file) => {
+        if (/[\\/]assets[\\/]/.test(file)) res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        else if (/\.(html|webmanifest|json)$/.test(file) || path.basename(file) === "sw.js") res.setHeader("Cache-Control", "no-cache");
+      },
+    }),
+  );
+  app.get(/^(?!\/api\/|\/out\/|\/mcp|\/openapi|\/uploads|\/ambience|\/fonts|\/media\/|\/assets\/).*/, (_req, res) => {
+    res.set("Cache-Control", "no-cache");
     res.sendFile(path.join(webDist, "index.html"));
   });
 }

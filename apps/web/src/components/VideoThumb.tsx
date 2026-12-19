@@ -2,13 +2,19 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { Job } from "@autoayah/core";
-import { downloadName, useCaption } from "../caption";
+import { downloadHref, downloadName, useCaption } from "../caption";
 import { Icon } from "./Icon";
+
+/** First-frame JPEG from the server, cached per finished render. */
+export function thumbUrl(job: Job) {
+  return `/api/jobs/${job.id}/thumb?v=${encodeURIComponent(job.finishedAt ?? "")}`;
+}
 
 /** A render's first frame in its own proportions. Clicking it plays the video. */
 export function VideoThumb({ job }: { job: Job }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [noImage, setNoImage] = useState(false);
   const url = job.outputUrl ?? "";
   const ratio = job.config.aspectRatio.replace(":", " / ");
   const media = /\.(mp4|webm|png)$/i.test(url);
@@ -17,10 +23,8 @@ export function VideoThumb({ job }: { job: Job }) {
   return (
     <>
       <button type="button" className="pub-thumb" style={{ aspectRatio: ratio }} aria-label={t("playVideo")} onClick={() => setOpen(true)}>
-        {url.toLowerCase().endsWith(".png") ? (
-          <img src={url} alt="" loading="lazy" />
-        ) : (
-          <video src={`${url}#t=0.1`} preload="metadata" muted playsInline />
+        {noImage ? null : (
+          <img src={thumbUrl(job)} alt="" loading="lazy" decoding="async" onError={() => setNoImage(true)} />
         )}
         <Icon name="play" size={18} />
       </button>
@@ -61,7 +65,11 @@ export function VideoSheet({ job, onClose }: { job: Job; onClose: () => void }) 
         {url.toLowerCase().endsWith(".png") ? <img src={url} alt="" /> : null}
         {url ? (
           <div className="btn-row">
-            <a className="btn btn-quiet accent" href={url} download={downloadName(caption.title, url)}>
+            <a
+              className="btn btn-quiet accent"
+              href={downloadHref(url, downloadName(caption.title, url))}
+              download={downloadName(caption.title, url)}
+            >
               <Icon name="download" size={18} />
               {t("download")}
             </a>

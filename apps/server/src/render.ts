@@ -173,12 +173,13 @@ function hasFfmpeg() {
 }
 
 /** One frame of the video as a JPEG — the first by default, or wherever `atSeconds` lands. */
-export async function firstFrameJpeg(file: string, atSeconds = 0): Promise<Buffer> {
+export async function firstFrameJpeg(file: string, atSeconds = 0, width?: number): Promise<Buffer> {
   if (!hasFfmpeg()) throw new Error("ffmpeg is not installed");
   return await new Promise((resolve, reject) => {
     const parts: Buffer[] = [];
     const at = Math.max(0, atSeconds).toFixed(3);
-    const proc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", at, "-i", file, "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"]);
+    const scale = width ? ["-vf", `scale=${width}:-2`] : [];
+    const proc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", at, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", "-f", "mjpeg", "pipe:1"]);
     proc.stdout.on("data", (chunk) => parts.push(chunk));
     proc.on("error", reject);
     proc.on("close", (code) => {

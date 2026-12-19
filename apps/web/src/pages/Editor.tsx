@@ -22,8 +22,9 @@ import {
 import { Link } from "react-router-dom";
 import { AutoAyahComposition, restFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
-import { downloadName, useCaption } from "../caption";
+import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { thumbUrl } from "../components/VideoThumb";
 import { showToast } from "../components/Feedback";
 import { NameDialog } from "../components/NameDialog";
 import { PresetsPanel } from "../components/PresetsPanel";
@@ -277,8 +278,8 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const selectedRef = selectedAyah?.split(":").map(Number) as [number, number] | undefined;
   const caps = appConfig?.capabilities ?? { wordTimings: false, mushafLayout: false, fullTafsirCatalog: false, translations: false };
   const ready = !missing.surah && !missing.reciter;
-
   const canCreate = !missing.surah && (config.export === "png" || !missing.reciter);
+
   const aspect = ASPECT_RATIOS[config.aspectRatio];
   const playerStyle = useMemo(() => {
     const maxH = Math.max(160, Math.min(MAX_PREVIEW_HEIGHT, stageSize.height));
@@ -1031,11 +1032,17 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       <footer className="action-bar">
         {!template && created?.outputUrl && dismissedResult !== created.id ? (
           <div className="result">
-            {/\.(mp4|webm)$/.test(created.outputUrl) ? <video src={created.outputUrl} controls playsInline /> : null}
+            {/\.(mp4|webm)$/.test(created.outputUrl) ? (
+              <video src={created.outputUrl} poster={thumbUrl(created)} preload="none" controls playsInline />
+            ) : null}
             {created.outputUrl.endsWith(".png") ? <img src={created.outputUrl} alt="" /> : null}
             <div className="result-text">
               <strong>{t("ready")}</strong>
-              <a className="btn btn-quiet" href={created.outputUrl} download={downloadName(caption.title, created.outputUrl)}>
+              <a
+                className="btn btn-quiet"
+                href={downloadHref(created.outputUrl, downloadName(caption.title, created.outputUrl))}
+                download={downloadName(caption.title, created.outputUrl)}
+              >
                 <Icon name="download" size={18} />
                 {t("download")}
               </a>

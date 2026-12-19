@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useEditor } from "../store";
@@ -69,7 +70,15 @@ export function Layout() {
       </nav>
 
       <div className="shell-main">
-        <Outlet />
+        <Suspense
+          fallback={
+            <div className="boot" style={{ height: "auto", padding: "3rem 0" }} aria-label="Loading">
+              <img className="brand-mark" src="/icon.svg" alt="" width={48} height={48} />
+            </div>
+          }
+        >
+          <Outlet />
+        </Suspense>
       </div>
     </div>
   );

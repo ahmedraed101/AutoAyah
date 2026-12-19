@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import "@fontsource-variable/readex-pro";
@@ -7,17 +7,27 @@ import "./styles.css";
 import { api } from "./api";
 import { FeedbackHost } from "./components/Feedback";
 import { Layout } from "./components/Layout";
-import { Automation } from "./pages/Automation";
-import { Downloads } from "./pages/Downloads";
-import { Editor } from "./pages/Editor";
 import { Login } from "./pages/Login";
-import { Projects } from "./pages/Projects";
-import { Published } from "./pages/Published";
-import { Renders } from "./pages/Renders";
-import { Settings } from "./pages/Settings";
-import { Tracker } from "./pages/Tracker";
 import { defaultPreset } from "./savedItems";
 import { editorStore, hadDraft, hasUnsavedWork, takeSnapshot, useEditor } from "./store";
+
+const Automation = lazy(() => import("./pages/Automation").then((m) => ({ default: m.Automation })));
+const Downloads = lazy(() => import("./pages/Downloads").then((m) => ({ default: m.Downloads })));
+const Editor = lazy(() => import("./pages/Editor").then((m) => ({ default: m.Editor })));
+const Projects = lazy(() => import("./pages/Projects").then((m) => ({ default: m.Projects })));
+const Published = lazy(() => import("./pages/Published").then((m) => ({ default: m.Published })));
+const Renders = lazy(() => import("./pages/Renders").then((m) => ({ default: m.Renders })));
+const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
+const Tracker = lazy(() => import("./pages/Tracker").then((m) => ({ default: m.Tracker })));
+
+// After a deploy, an open tab can ask for a chunk that no longer exists; reload once, and not again within 10 seconds.
+window.addEventListener("vite:preloadError", (event) => {
+  const last = Number(sessionStorage.getItem("preloadReloadAt") ?? 0);
+  if (Date.now() - last < 10_000) return;
+  sessionStorage.setItem("preloadReloadAt", String(Date.now()));
+  event.preventDefault();
+  window.location.reload();
+});
 
 /** Loads the app config and, for a fresh editor, the default preset. Failures are logged so the app still opens. */
 async function loadApp() {
