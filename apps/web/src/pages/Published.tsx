@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { PLATFORMS, type Job, type PlatformId, type Upload } from "@autoayah/core";
 import { api } from "../api";
-import { downloadName, useCaption, videoCaption } from "../caption";
+import { downloadHref, downloadName, useCaption, videoCaption } from "../caption";
 import { useCatalog } from "../catalog";
 import { CaptionCopy } from "../components/Caption";
 import { askConfirm } from "../components/Feedback";
@@ -91,8 +91,8 @@ function PublishedBody() {
       if (!row.job.outputUrl) continue;
       const title = videoCaption(row.job.config, surahs, catalog, i18n.language).title;
       const a = document.createElement("a");
-      a.href = row.job.outputUrl;
       a.download = downloadName(title, row.job.outputUrl);
+      a.href = downloadHref(row.job.outputUrl, a.download);
       document.body.append(a);
       a.click();
       a.remove();
@@ -306,7 +306,11 @@ function PubRow({ row, selected, onToggle, onDone }: { row: Row; selected: boole
       </div>
       <div className="pub-actions">
         {url ? (
-          <a className="btn btn-quiet accent" href={url} download={downloadName(caption.title, url)}>
+          <a
+            className="btn btn-quiet accent"
+            href={downloadHref(url, downloadName(caption.title, url))}
+            download={downloadName(caption.title, url)}
+          >
             <Icon name="download" size={18} />
             <span className="label-wide">{t("download")}</span>
           </a>

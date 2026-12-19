@@ -138,3 +138,8 @@ export function downloadName(title: string, outputUrl: string) {
   const ext = /\.[a-z0-9]+$/i.exec(outputUrl)?.[0] ?? "";
   return `${title.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim()}${ext}`;
 }
+
+/** Link to a render that the server answers as a download under `name`. */
+export function downloadHref(outputUrl: string, name: string) {
+  return `${outputUrl}?download=${encodeURIComponent(name)}`;
+}

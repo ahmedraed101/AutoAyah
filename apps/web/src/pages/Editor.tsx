@@ -22,8 +22,9 @@ import {
 import { Link } from "react-router-dom";
 import { AutoAyahComposition, restFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
-import { downloadName, useCaption } from "../caption";
+import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { thumbUrl } from "../components/VideoThumb";
 import { showToast } from "../components/Feedback";
 import { NameDialog } from "../components/NameDialog";
 import { PresetsPanel } from "../components/PresetsPanel";
@@ -277,6 +278,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const selectedRef = selectedAyah?.split(":").map(Number) as [number, number] | undefined;
   const caps = appConfig?.capabilities ?? { wordTimings: false, mushafLayout: false, fullTafsirCatalog: false, translations: false };
   const ready = !missing.surah && !missing.reciter;
+  const canCreate = !missing.surah && (config.export === "png" || !missing.reciter);
 
   const aspect = ASPECT_RATIOS[config.aspectRatio];
   const playerStyle = useMemo(() => {
@@ -317,7 +319,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
   const generate = async () => {
     setError(undefined);
-    upsert(await api.createJob(config));
+    upsert(await api.createJob(jobConfig));
   };
 
   const items = savedItems(appConfig?.storageMode);
@@ -394,7 +396,11 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const onUpload = async (file: File) => applyMedia(await library.upload(file));
 
   // The newest job for exactly this video; any change to the settings is a new video that can be queued.
-  const configHash = useMemo(() => hashConfig(config), [config]);
+  const jobConfig = useMemo(
+    () => (config.export === "png" ? { ...config, pngAyah: selectedAyah ?? `${config.surah}:${config.from}` } : config),
+    [config, selectedAyah],
+  );
+  const configHash = useMemo(() => hashConfig(jobConfig), [jobConfig]);
   const job = jobs.find((j) => j.configHash === configHash);
   const rendering = job && isActive(job) ? job : undefined;
   const created = job?.status === "done" && job.outputUrl ? job : undefined;
@@ -1026,11 +1032,17 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       <footer className="action-bar">
         {!template && created?.outputUrl && dismissedResult !== created.id ? (
           <div className="result">
-            {/\.(mp4|webm)$/.test(created.outputUrl) ? <video src={created.outputUrl} controls playsInline /> : null}
+            {/\.(mp4|webm)$/.test(created.outputUrl) ? (
+              <video src={created.outputUrl} poster={thumbUrl(created)} preload="none" controls playsInline />
+            ) : null}
             {created.outputUrl.endsWith(".png") ? <img src={created.outputUrl} alt="" /> : null}
             <div className="result-text">
               <strong>{t("ready")}</strong>
-              <a className="btn btn-quiet" href={created.outputUrl} download={downloadName(caption.title, created.outputUrl)}>
+              <a
+                className="btn btn-quiet"
+                href={downloadHref(created.outputUrl, downloadName(caption.title, created.outputUrl))}
+                download={downloadName(caption.title, created.outputUrl)}
+              >
                 <Icon name="download" size={18} />
                 {t("download")}
               </a>
@@ -1144,7 +1156,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void generate().catch((e: Error) => setError(e.message))}
-                disabled={!ready || Boolean(rendering || created)}
+                disabled={!canCreate || Boolean(rendering || created)}
                 title={rendering ? t("alreadyQueuedHint") : created ? t("alreadyCreatedHint") : undefined}
               >
                 {rendering ? t("inQueue") : created ? t("created") : t("generate")}

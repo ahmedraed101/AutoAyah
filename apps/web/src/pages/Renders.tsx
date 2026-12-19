@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { Job, JobStatus } from "@autoayah/core";
 import { api } from "../api";
-import { downloadName, useCaption, videoCaption } from "../caption";
+import { downloadHref, downloadName, useCaption, videoCaption } from "../caption";
 import { useCatalog } from "../catalog";
 import { CaptionCopy } from "../components/Caption";
 import { ConfigSummary, useDifferences } from "../components/ConfigSummary";
@@ -165,8 +165,8 @@ export function Renders() {
       if (!job.outputUrl) continue;
       const title = videoCaption(job.config, surahs, catalog, i18n.language).title;
       const a = document.createElement("a");
-      a.href = job.outputUrl;
       a.download = downloadName(title, job.outputUrl);
+      a.href = downloadHref(job.outputUrl, a.download);
       document.body.append(a);
       a.click();
       a.remove();
@@ -400,7 +400,11 @@ function RenderRow({
       </div>
       <div className="pub-actions">
         {url ? (
-          <a className="btn btn-quiet accent" href={url} download={downloadName(caption.title, url)}>
+          <a
+            className="btn btn-quiet accent"
+            href={downloadHref(url, downloadName(caption.title, url))}
+            download={downloadName(caption.title, url)}
+          >
             <Icon name="download" size={18} />
             <span className="label-wide">{t("download")}</span>
           </a>

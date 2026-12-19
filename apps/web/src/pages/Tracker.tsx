@@ -3,8 +3,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { VideoConfigSchema, type Series, type SeriesUnitView } from "@autoayah/core";
 import { api } from "../api";
-import { downloadName, useCaption } from "../caption";
+import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { thumbUrl } from "../components/VideoThumb";
 import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { NeedsDb } from "../components/NeedsDb";
@@ -295,7 +296,9 @@ function UnitPanel({
         </button>
       </div>
       {config ? <SurahLabel config={config} meta={<span className={`status s-${unit.status}`}>{t(`status_${unit.status}`)}</span>} /> : null}
-      {unit.job?.outputUrl && /\.(mp4|webm)$/.test(unit.job.outputUrl) ? <video src={unit.job.outputUrl} controls playsInline /> : null}
+      {unit.job?.outputUrl && /\.(mp4|webm)$/.test(unit.job.outputUrl) ? (
+        <video src={unit.job.outputUrl} poster={thumbUrl(unit.job)} preload="none" controls playsInline />
+      ) : null}
       {unit.status === "queued" && queuePos ? (
         <p className="field-hint">{t("unitQueued", { pos: localDigits(queuePos, lang), n: localDigits(queuedCount, lang) })}</p>
       ) : null}
@@ -308,7 +311,11 @@ function UnitPanel({
       {unit.job?.error ? <p className="notice error">{unit.job.error}</p> : null}
       <div className="btn-row">
         {unit.job?.outputUrl && config ? (
-          <a className="btn btn-quiet" href={unit.job.outputUrl} download={downloadName(caption.title, unit.job.outputUrl)}>
+          <a
+            className="btn btn-quiet"
+            href={downloadHref(unit.job.outputUrl, downloadName(caption.title, unit.job.outputUrl))}
+            download={downloadName(caption.title, unit.job.outputUrl)}
+          >
             <Icon name="download" size={18} />
             {t("download")}
           </a>

@@ -7,7 +7,7 @@ import { ensureBrowser, makeCancelSignal, renderFrames, renderMedia, renderStill
 import { buildTimeline, renderFileName, type Job, type VideoConfig } from "@autoayah/core";
 import type { Resolver } from "@autoayah/data";
 import type { CompositionProps } from "@autoayah/templates";
-import { audioClips, frameKeys } from "@autoayah/templates/frames";
+import { audioClips, frameKeys, restFrame } from "@autoayah/templates/frames";
 
 const EDGE_FADE_SECONDS = 0.03;
 
@@ -94,7 +94,7 @@ export async function renderJob(
   },
 ): Promise<{ url: string; paths: string[] }> {
   const config = job.config;
-  const { warnings: _warnings, ...base } = await buildProps(config, opts.resolver, opts.limits);
+  const { warnings: _warnings, ...base } = await buildProps(config, opts.resolver, opts.limits, config.export === "png");
   const props: CompositionProps = { ...base, assetBaseUrl: opts.assetBaseUrl };
   const { timeline } = props;
 
@@ -121,12 +121,16 @@ export async function renderJob(
 
   if (config.export === "png") {
     const file = path.join(opts.outDir, name);
+    const ayahSlide = config.pngAyah
+      ? timeline.slides.find((s) => `${s.ayah.surah ?? config.surah}:${s.ayah.number}` === config.pngAyah)
+      : undefined;
+    const frame = ayahSlide ? restFrame(ayahSlide) : (config.pngFrame ?? 0);
     await renderStill({
       serveUrl,
       composition,
       inputProps: props,
       output: file,
-      frame: Math.min(config.pngFrame ?? 0, composition.durationInFrames - 1),
+      frame: Math.min(frame, composition.durationInFrames - 1),
     });
     opts.onProgress(1);
     return { url: `/out/${name}`, paths: [file] };
@@ -169,12 +173,13 @@ function hasFfmpeg() {
 }
 
 /** One frame of the video as a JPEG — the first by default, or wherever `atSeconds` lands. */
-export async function firstFrameJpeg(file: string, atSeconds = 0): Promise<Buffer> {
+export async function firstFrameJpeg(file: string, atSeconds = 0, width?: number): Promise<Buffer> {
   if (!hasFfmpeg()) throw new Error("ffmpeg is not installed");
   return await new Promise((resolve, reject) => {
     const parts: Buffer[] = [];
     const at = Math.max(0, atSeconds).toFixed(3);
-    const proc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", at, "-i", file, "-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"]);
+    const scale = width ? ["-vf", `scale=${width}:-2`] : [];
+    const proc = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", at, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", "-f", "mjpeg", "pipe:1"]);
     proc.stdout.on("data", (chunk) => parts.push(chunk));
     proc.on("error", reject);
     proc.on("close", (code) => {
