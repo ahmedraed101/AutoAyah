@@ -215,6 +215,7 @@ export class SeriesService {
           ...unit.range,
           export: series.template.export === "webm" ? "webm" : "mp4",
           pngFrame: undefined,
+          pngAyah: undefined,
           backgrounds,
         });
         const previous = linkByKey.get(unit.key)?.job_id;

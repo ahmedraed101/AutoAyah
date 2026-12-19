@@ -278,6 +278,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const caps = appConfig?.capabilities ?? { wordTimings: false, mushafLayout: false, fullTafsirCatalog: false, translations: false };
   const ready = !missing.surah && !missing.reciter;
 
+  const canCreate = !missing.surah && (config.export === "png" || !missing.reciter);
   const aspect = ASPECT_RATIOS[config.aspectRatio];
   const playerStyle = useMemo(() => {
     const maxH = Math.max(160, Math.min(MAX_PREVIEW_HEIGHT, stageSize.height));
@@ -317,7 +318,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
 
   const generate = async () => {
     setError(undefined);
-    upsert(await api.createJob(config));
+    upsert(await api.createJob(jobConfig));
   };
 
   const items = savedItems(appConfig?.storageMode);
@@ -394,7 +395,11 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const onUpload = async (file: File) => applyMedia(await library.upload(file));
 
   // The newest job for exactly this video; any change to the settings is a new video that can be queued.
-  const configHash = useMemo(() => hashConfig(config), [config]);
+  const jobConfig = useMemo(
+    () => (config.export === "png" ? { ...config, pngAyah: selectedAyah ?? `${config.surah}:${config.from}` } : config),
+    [config, selectedAyah],
+  );
+  const configHash = useMemo(() => hashConfig(jobConfig), [jobConfig]);
   const job = jobs.find((j) => j.configHash === configHash);
   const rendering = job && isActive(job) ? job : undefined;
   const created = job?.status === "done" && job.outputUrl ? job : undefined;
@@ -1144,7 +1149,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 type="button"
                 className="btn btn-primary"
                 onClick={() => void generate().catch((e: Error) => setError(e.message))}
-                disabled={!ready || Boolean(rendering || created)}
+                disabled={!canCreate || Boolean(rendering || created)}
                 title={rendering ? t("alreadyQueuedHint") : created ? t("alreadyCreatedHint") : undefined}
               >
                 {rendering ? t("inQueue") : created ? t("created") : t("generate")}

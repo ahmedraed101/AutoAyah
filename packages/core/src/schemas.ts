@@ -139,6 +139,8 @@ const VideoConfigFields = z.object({
   audio: AudioConfigSchema.default({}),
   export: ExportFormatSchema.default("mp4"),
   pngFrame: z.number().int().min(0).optional(),
+  /** For PNG export: the ayah to draw, as "surah:ayah". */
+  pngAyah: z.string().regex(/^\d{1,3}:\d{1,3}$/).optional(),
 });
 
 export const VideoConfigSchema = VideoConfigFields.refine(
@@ -159,6 +161,7 @@ export const PresetSettingsSchema = VideoConfigFields.omit({
   to: true,
   range: true,
   pngFrame: true,
+  pngAyah: true,
 }).extend({
   reciter: VideoConfigFields.shape.reciter.nullable(),
 });

@@ -7,7 +7,7 @@ import { ensureBrowser, makeCancelSignal, renderFrames, renderMedia, renderStill
 import { buildTimeline, renderFileName, type Job, type VideoConfig } from "@autoayah/core";
 import type { Resolver } from "@autoayah/data";
 import type { CompositionProps } from "@autoayah/templates";
-import { audioClips, frameKeys } from "@autoayah/templates/frames";
+import { audioClips, frameKeys, restFrame } from "@autoayah/templates/frames";
 
 const EDGE_FADE_SECONDS = 0.03;
 
@@ -94,7 +94,7 @@ export async function renderJob(
   },
 ): Promise<{ url: string; paths: string[] }> {
   const config = job.config;
-  const { warnings: _warnings, ...base } = await buildProps(config, opts.resolver, opts.limits);
+  const { warnings: _warnings, ...base } = await buildProps(config, opts.resolver, opts.limits, config.export === "png");
   const props: CompositionProps = { ...base, assetBaseUrl: opts.assetBaseUrl };
   const { timeline } = props;
 
@@ -121,12 +121,16 @@ export async function renderJob(
 
   if (config.export === "png") {
     const file = path.join(opts.outDir, name);
+    const ayahSlide = config.pngAyah
+      ? timeline.slides.find((s) => `${s.ayah.surah ?? config.surah}:${s.ayah.number}` === config.pngAyah)
+      : undefined;
+    const frame = ayahSlide ? restFrame(ayahSlide) : (config.pngFrame ?? 0);
     await renderStill({
       serveUrl,
       composition,
       inputProps: props,
       output: file,
-      frame: Math.min(config.pngFrame ?? 0, composition.durationInFrames - 1),
+      frame: Math.min(frame, composition.durationInFrames - 1),
     });
     opts.onProgress(1);
     return { url: `/out/${name}`, paths: [file] };

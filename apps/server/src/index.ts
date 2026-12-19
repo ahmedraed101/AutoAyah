@@ -301,7 +301,7 @@ app.post(
   "/api/jobs",
   handle(async (req, res) => {
     const config = VideoConfigSchema.parse(req.body);
-    await preview(config); // fail fast on bad ranges / limits before queueing
+    await preview(config, config.export === "png"); // fail fast on bad ranges / limits before queueing
     res.json(createJob(config));
   }),
 );

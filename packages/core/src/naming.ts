@@ -6,7 +6,7 @@ const clean = (s: string) => s.replace(/[^\w.-]+/g, "-").replace(/-+/g, "-").rep
 
 /** The config minus output-only fields: two configs with the same identity produce the same video. */
 export function contentConfig(config: VideoConfig): VideoConfig {
-  const { export: _export, pngFrame: _pngFrame, ...rest } = config;
+  const { export: _export, pngFrame: _pngFrame, pngAyah: _pngAyah, ...rest } = config;
   return { ...rest, export: "mp4" } as VideoConfig;
 }
 
@@ -46,7 +46,9 @@ export function renderFileName(config: VideoConfig): string {
   const base = projectName(config);
   switch (config.export) {
     case "png":
-      return `${base}_f${config.pngFrame ?? 0}.png`;
+      return config.pngAyah
+        ? `${base}_a${config.pngAyah.replace(":", "-")}.png`
+        : `${base}_f${config.pngFrame ?? 0}.png`;
     case "webm":
       return `${base}.webm`;
     case "srt":

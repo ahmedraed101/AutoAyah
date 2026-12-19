@@ -29,4 +29,14 @@ describe("renderFileName", () => {
     expect(renderFileName(VideoConfigSchema.parse({ ...base, export: "png", pngFrame: 30 }))).toMatch(/_f30\.png$/);
     expect(renderFileName(VideoConfigSchema.parse({ ...base, export: "batch" }))).toMatch(/\.zip$/);
   });
+
+  it("names a still by its ayah when one is set", () => {
+    expect(renderFileName(VideoConfigSchema.parse({ ...base, export: "png", pngAyah: "43:2" }))).toMatch(/_a43-2\.png$/);
+  });
+
+  it("keeps the project name when only the ayah changes", () => {
+    const a = VideoConfigSchema.parse({ ...base, export: "png", pngAyah: "43:2" });
+    const b = VideoConfigSchema.parse({ ...base, export: "png", pngAyah: "43:3" });
+    expect(projectName(a)).toBe(projectName(b));
+  });
 });
