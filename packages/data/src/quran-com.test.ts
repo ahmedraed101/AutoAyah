@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expandGroupedTafsir } from "./quran-com.js";
+import { closeStampGaps, expandGroupedTafsir } from "./quran-com.js";
 
 const OATH = "أقسم الله تعالى بالملائكة تصف في عبادتها صفوفًا متراصة.";
 const LORD = "هو خالق السموات والأرض وما بينهما، ومدبر الشمس في مطالعها ومغاربها.";
@@ -37,5 +37,19 @@ describe("expandGroupedTafsir", () => {
     expect(expandGroupedTafsir({})).toEqual({});
     const out = expandGroupedTafsir({ 1: "أولى", 2: "ثانية" }, 3);
     expect([out[1], out[2], out[3]]).toEqual(["أولى", "ثانية", "ثانية"]);
+  });
+});
+
+describe("closeStampGaps", () => {
+  const stamps = (...spans: [number, number][]) => new Map(spans.map(([timestamp_from, timestamp_to], i) => [i + 83, { timestamp_from, timestamp_to }]));
+
+  it("runs each ayah up to the next one and leaves the last as it is", () => {
+    const out = closeStampGaps(stamps([1005200, 1017390], [1017590, 1044070], [1044170, 1050000]));
+    expect([...out.values()]).toEqual([...stamps([1005200, 1017590], [1017590, 1044170], [1044170, 1050000]).values()]);
+  });
+
+  it("keeps ayat that already meet or overlap", () => {
+    const touching = stamps([0, 1000], [1000, 2000], [1900, 3000]);
+    expect(closeStampGaps(touching)).toEqual(touching);
   });
 });

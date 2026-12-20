@@ -156,6 +156,19 @@ export type ChapterAudio = {
   timestamps: { verse_key: string; timestamp_from: number; timestamp_to: number; segments?: QfWordSegment[] }[];
 };
 
+/**
+ * Ayat of one recording in playing order, each lasting until the next one starts. Many reciters' timings leave a
+ * hole between ayat that still holds recitation; skipping it would break a continuous reading at every ayah.
+ */
+export function closeStampGaps<T extends { timestamp_from: number; timestamp_to: number }>(stamps: Map<number, T>): Map<number, T> {
+  return new Map(
+    [...stamps].map(([n, ts]) => {
+      const next = stamps.get(n + 1);
+      return [n, next && next.timestamp_from > ts.timestamp_to ? { ...ts, timestamp_to: next.timestamp_from } : ts];
+    }),
+  );
+}
+
 /** One file for the whole surah, with per-ayah start/end and word segments in ms from the file start. */
 export async function fetchChapterAudio(client: ContentClient, reciterId: number, chapter: number): Promise<ChapterAudio> {
   const data = await client.get<{ audio_file?: ChapterAudio & { audio_url: string } }>(

@@ -32,6 +32,7 @@ import { joinMp3Cuts, sliceMp3 } from "./mp3.js";
 import { fetchMp3Span } from "./remote-mp3.js";
 import { fetchMp3qSoar, fetchMp3qTiming, listMp3qReads, mp3qAudioUrl, mp3qSpans, type Mp3qRead } from "./mp3quran.js";
 import {
+  closeStampGaps,
   contentClient,
   expandGroupedTafsir,
   fetchChapterAudio,
@@ -792,7 +793,8 @@ export function createResolver(opts: ResolveOptions): Resolver {
       const parts: { editions: Map<string, CachedEdition>; ayat: ResolvedAyah[] }[] = [];
       for (const seg of segments) {
         // Ayat from the continuous surah recording play as one stretch of it; no per-ayah file is needed.
-        const stamps = recording == null ? null : (await recordingStamps(recording, seg.surah, seg.from, seg.to))?.stamps ?? null;
+        const found = recording && (await recordingStamps(recording, seg.surah, seg.from, seg.to));
+        const stamps = found ? closeStampGaps(found.stamps) : null;
         const runUrl = localRunPath(config.reciter, seg.surah, seg.from, seg.to);
         const runStart = stamps?.get(seg.from)?.timestamp_from ?? 0;
         const [editions, qcTafsirMap, qcTranslationMap] = await Promise.all([
