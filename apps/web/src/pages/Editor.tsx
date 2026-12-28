@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Player, type PlayerRef } from "@remotion/player";
 import { useTranslation } from "react-i18next";
@@ -8,6 +8,8 @@ import {
   ayahKey,
   buildTimeline,
   canUseMode,
+  DEFAULT_PHRASE_DIM,
+  DEFAULT_PHRASE_WORDS,
   hashConfig,
   holdOverride,
   isMushafMode,
@@ -16,11 +18,13 @@ import {
   spansSurahs,
   withWordHighlight,
   withoutWordHighlight,
+  type BackgroundSegment,
+  type PhraseOverride,
   type VideoConfig,
   type VideoMode,
 } from "@autoayah/core";
 import { Link } from "react-router-dom";
-import { AutoAyahComposition, restFrame } from "@autoayah/templates";
+import { AutoAyahComposition, backgroundSpans, restFrame, settledFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
 import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
@@ -33,11 +37,38 @@ import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } fro
 import { SearchSelect } from "../components/SearchSelect";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
-import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
+import { EditorStoreContext, editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
 import { defaultPreset, savedItems } from "../savedItems";
 import { undoTo } from "../undo";
 import { RangePicker } from "../components/RangePicker";
-import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { PhraseEditor } from "../components/PhraseEditor";
+import { FavouritesButton, MediaSections, UploadHint, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { BackgroundTimeline } from "../components/BackgroundTimeline";
+import { MediaPreview } from "../components/MediaPreview";
+import { useDragSort } from "../dragSort";
+import {
+  addBackgrounds,
+  trimText,
+  appendBackground,
+  duplicateBackground,
+  isInList,
+  isCutShort,
+  isMediaBackground,
+  moveBackground,
+  pickBackground,
+  playTimes,
+  positionsOf,
+  insertBackground,
+  removeBackground,
+  rowKeys,
+  sameMedia,
+  sameTrim,
+  segmentIdentity,
+  setPlay,
+  setSeveral,
+  setTrim,
+} from "../backgroundList";
+import { BackgroundPlay, PlayTimes } from "../components/BackgroundPlay";
 import { useDivisionTitle } from "../components/SurahLabel";
 import { localDigits, projectLabel, rangeText, surahTitle, useSurahs } from "../surahs";
 import { languageName } from "../catalog";
@@ -45,7 +76,7 @@ import { languageName } from "../catalog";
 type Option = { id: string; name: string; nameAr?: string; language?: string; hasWordTimings?: boolean };
 
 const TABS: Panel[] = ["ayat", "recitation", "look", "background", "presets"];
-const VIEWS: VideoMode[] = ["mushafPage", "ayah"];
+const VIEWS: VideoMode[] = ["mushafPage", "ayah", "phrases"];
 const EXPORTS: { value: VideoConfig["export"]; label: string }[] = [
   { value: "mp4", label: "MP4" },
   { value: "webm", label: "WebM" },
@@ -63,8 +94,34 @@ const clock = (sec: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** Fields that change the composed video (export format does not). */
-const previewKey = (c: VideoConfig) => JSON.stringify({ ...c, export: undefined, pngFrame: undefined });
+/** Fields that can move a slide in time; a timeline with the recitation stays exact while only backgrounds and sound levels change. */
+const timingKey = (c: VideoConfig) =>
+  JSON.stringify({
+    ...c,
+    export: undefined,
+    png: c.mode === "phrases" && c.export === "png",
+    pngFrame: undefined,
+    pngAyah: undefined,
+    backgrounds: undefined,
+    backgroundChange: undefined,
+    audio: undefined,
+  });
+
+/** The composed video with the backgrounds and sound levels as they are now, on the copies of the files the server already saved. */
+function withLiveBackgrounds(result: PreviewResult, config: VideoConfig): PreviewResult {
+  const saved = result.config.backgrounds;
+  const backgrounds = config.backgrounds.map((b) => {
+    const url = saved.find((s) => sameMedia(segmentIdentity(s), segmentIdentity(b)))?.media?.url;
+    return b.media && url ? { ...b, media: { ...b.media, url } } : b;
+  });
+  const slides =
+    backgrounds.length > 1 ? result.timeline.slides : result.timeline.slides.map((s) => (s.backgroundIndex ? { ...s, backgroundIndex: 0 } : s));
+  return {
+    ...result,
+    timeline: { ...result.timeline, slides },
+    config: { ...result.config, backgrounds, backgroundChange: config.backgroundChange, audio: config.audio },
+  };
+}
 
 /** Fields the server needs for the text-only view; timing, style and backgrounds are applied in the browser. */
 const draftKey = (c: VideoConfig) =>
@@ -91,6 +148,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     missing,
     setConfig,
     setNested,
+    updateConfig,
     panel,
     setPanel,
     appConfig,
@@ -98,9 +156,11 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     setSelectedAyah,
     setProject,
     project,
+    start,
     lang,
     newVideo,
     restore,
+    videoKey,
   } = useEditor();
 
   const surahs = useSurahs();
@@ -110,7 +170,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const reciterTimed = !missing.reciter && reciters.find((r) => r.id === config.reciter)?.hasWordTimings === true;
   const [translations, setTranslations] = useState<Option[]>([]);
   const [draft, setDraft] = useState<PreviewResult>();
-  const [composed, setComposed] = useState<{ key: string; result: PreviewResult }>();
+  const [composed, setComposed] = useState<{ timing: string; result: PreviewResult }>();
   const [composing, setComposing] = useState(false);
   const [error, setError] = useState<string>();
   const [draftError, setDraftError] = useState<string>();
@@ -120,6 +180,52 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [naming, setNaming] = useState(false);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const library = useBackgroundLibrary(panel === "background");
+  const videoStore = useContext(EditorStoreContext) ?? editorStore;
+  const [mediaQuery, setMediaQuery] = useState("");
+  /** `row` is set when the preview was opened from a list row: its remove and add-again act on that row. */
+  /** The row the timing strip pointed at, lit for a moment. */
+  const [flashRow, setFlashRow] = useState<number>();
+  const [previewBg, setPreviewBg] = useState<{ item: MediaResult; row: number }>();
+  /** Undefined until the user picks a view: then edit when there is a media background, else browse. */
+  const [bgView, setBgView] = useState<"browse" | "edit">();
+  const mediaCount = config.backgrounds.filter(isMediaBackground).length;
+  const shownBgView = bgView ?? (mediaCount ? "edit" : "browse");
+  /** Any change made while the view is still automatic fixes it to the view on screen. */
+  const bgUpdate = (fn: (c: VideoConfig) => Partial<VideoConfig>) => {
+    setBgView((v) => v ?? shownBgView);
+    return updateConfig(fn);
+  };
+  const bgHead = useRef<HTMLDivElement>(null);
+  const bgSwitch = useRef<HTMLDivElement>(null);
+  const browseRef = useRef<HTMLDivElement>(null);
+  const editRef = useRef<HTMLDivElement>(null);
+  /** Each view's scroll position, kept while the other view is shown; a view seen before is not re-aligned. */
+  const bgTop = useRef({ browse: 0, edit: 0 });
+  const bgSeen = useRef({ browse: false, edit: false });
+  /** Brings a view's start to just under the sticky switch. */
+  const bgViewStart = (view: "browse" | "edit") => {
+    const el = body.current;
+    const node = view === "browse" ? browseRef.current : editRef.current;
+    if (!el || !node) return;
+    const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    el.scrollTo({ top: Math.max(0, el.scrollTop + delta - (bgHead.current?.offsetHeight ?? 0)) });
+  };
+  const switchBgView = (view: "browse" | "edit") => {
+    if (view === shownBgView) {
+      bgViewStart(view);
+      return;
+    }
+    if (body.current) bgTop.current[shownBgView] = body.current.scrollTop;
+    if (view === "browse") void library.refreshSaved();
+    setBgView(view);
+  };
+  const bgFields = useRef<HTMLDivElement>(null);
+  const bgList = useRef<HTMLOListElement>(null);
+  const sort = useDragSort(bgList, (from, to) => bgUpdate((c) => moveBackground(c, from, to - from)), bgHead);
+  /** Where focus goes after a list edit: a row's arrow or remove button, or the Several option when the list empties. */
+  const pendingFocus = useRef<{ index: number; act: "earlier" | "later" | "remove" | "duplicate" } | "browse" | undefined>(undefined);
+  /** Set by a phrase edit: the word whose phrase to show once the recomputed timeline is in. */
+  const pendingSeek = useRef<{ key: string; word: number } | undefined>(undefined);
   const composeAbort = useRef<AbortController | null>(null);
   /** Set when the user asked to play; returning to a composed video by editing must not start it. */
   const playWhenComposed = useRef(false);
@@ -131,6 +237,43 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [playingAyah, setPlayingAyah] = useState<string>();
   const [stageSize, setStageSize] = useState({ width: 400, height: 700 });
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
+
+  // A new or opened video starts with the view chosen automatically again.
+  useEffect(() => {
+    setBgView(undefined);
+    bgSeen.current = { browse: false, edit: false };
+  }, [project?.id, start]);
+
+  // A view's first visit starts under the sticky switch when the switch is stuck; later visits return to where they were.
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || panel !== "background") return;
+    if (bgSeen.current[shownBgView]) {
+      el.scrollTop = bgTop.current[shownBgView];
+      return;
+    }
+    bgSeen.current[shownBgView] = true;
+    const head = bgHead.current;
+    const stuck = !!head && head.getBoundingClientRect().top - el.getBoundingClientRect().top <= 1 && el.scrollTop > 0;
+    if (stuck) bgViewStart(shownBgView);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownBgView, panel]);
+
+  // Runs after every render, so the focus lands once the list has been re-drawn.
+  useEffect(() => {
+    const want = pendingFocus.current;
+    if (!want) return;
+    pendingFocus.current = undefined;
+    if (want === "browse") {
+      bgSwitch.current?.querySelector<HTMLButtonElement>("button")?.focus();
+      return;
+    }
+    const row = bgList.current?.children[want.index];
+    let target = row?.querySelector<HTMLButtonElement>(`button[data-act="${want.act}"]`);
+    if (target?.disabled) target = row?.querySelector<HTMLButtonElement>(`button[data-act="${want.act === "earlier" ? "later" : "earlier"}"]`);
+    target?.scrollIntoView({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
     const el = stage.current;
@@ -201,13 +344,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textKey]);
 
-  // Any edit after composing goes back to the live view, and cancels a compose in flight.
-  const fullKey = previewKey(config);
-  const isComposed = composed?.key === fullKey && !missing.reciter;
+  // Any edit that moves the text or the recitation goes back to the live view, and cancels a compose in flight.
+  const exactKey = timingKey(config);
+  const isComposed = composed?.timing === exactKey && !missing.reciter;
   useEffect(() => {
     composeAbort.current?.abort();
     playWhenComposed.current = false;
-  }, [fullKey]);
+  }, [exactKey]);
 
   const liveTimeline = useMemo(() => {
     if (!draft) return undefined;
@@ -215,8 +358,12 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     return buildTimeline(config, { ...draft, surah: draft.config.surah, ayat, draft: true });
   }, [draft, config]);
 
-  const shown: PreviewResult | undefined = isComposed
-    ? composed.result
+  const composedView = useMemo(
+    () => (isComposed && composed ? withLiveBackgrounds(composed.result, config) : undefined),
+    [isComposed, composed, config],
+  );
+  const shown: PreviewResult | undefined = composedView
+    ? composedView
     : draft && liveTimeline
       ? { ...draft, timeline: liveTimeline, config, warnings: [...new Set([...draft.warnings, ...liveTimeline.warnings])] }
       : undefined;
@@ -229,7 +376,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       p.pause();
       return;
     }
-    const from = composed.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
+    const from = composed!.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
     p.seekTo(from ? restFrame(from) : 0);
     if (playWhenComposed.current) p.play();
     playWhenComposed.current = false;
@@ -280,6 +427,31 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const ready = !missing.surah && !missing.reciter;
   const canCreate = !missing.surah && (config.export === "png" || !missing.reciter);
 
+  const phraseSlide =
+    slides?.find((s) => !s.ayah.basmalaIntro && ayahKey(slideRef(s).surah, s.ayah.number) === selectedAyah) ??
+    slides?.find((s) => !s.ayah.basmalaIntro);
+  const phraseKey = phraseSlide ? ayahKey(slideRef(phraseSlide).surah, phraseSlide.ayah.number) : undefined;
+  const setPhrase = (next: PhraseOverride | null) => {
+    if (!phraseKey) return;
+    const phrases = { ...config.phrases };
+    if (next) phrases[phraseKey] = next;
+    else delete phrases[phraseKey];
+    setConfig({ phrases: Object.keys(phrases).length ? phrases : undefined });
+  };
+
+  // After a phrase edit, show the phrase that holds the tapped word in the recomputed timeline.
+  useEffect(() => {
+    const target = pendingSeek.current;
+    if (!target || !shown) return;
+    pendingSeek.current = undefined;
+    const slide = shown.timeline.slides.find((s) => ayahKey(slideRef(s).surah, s.ayah.number) === target.key);
+    const span = slide?.phrases?.find((x) => target.word >= x.from && target.word < x.to);
+    if (!slide || !span) return;
+    player.current?.seekTo(slide.startFrame + Math.min(span.startFrame + 10, Math.max(span.startFrame, span.endFrame - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown?.timeline]);
+
+  const portraitFrame = config.aspectRatio === "9:16" || config.aspectRatio === "4:5";
   const aspect = ASPECT_RATIOS[config.aspectRatio];
   const playerStyle = useMemo(() => {
     const maxH = Math.max(160, Math.min(MAX_PREVIEW_HEIGHT, stageSize.height));
@@ -295,21 +467,20 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     return { width: Math.round(aspect.width * scale), height: Math.round(aspect.height * scale) };
   }, [aspect, viewport]);
 
-  const compose = async () => {
+  const compose = async (play = true) => {
     if (missing.reciter) {
       setPanel("recitation");
       return;
     }
     const ac = new AbortController();
     composeAbort.current = ac;
-    const key = fullKey;
     setComposing(true);
     setError(undefined);
     try {
       const result = await api.preview(config, ac.signal);
       if (ac.signal.aborted) return;
-      playWhenComposed.current = true;
-      setComposed({ key, result });
+      playWhenComposed.current = play;
+      setComposed({ timing: exactKey, result });
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError((e as Error).message);
     } finally {
@@ -382,18 +553,60 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   };
 
   const applyMedia = (m: MediaResult) => {
-    setNested("backgrounds", [
-      {
-        type: m.type,
-        fromAyah: config.from,
-        toAyah: config.to,
-        media: mediaRefFrom(m),
-      },
-    ]);
+    const inList = isInList(config.backgrounds, m);
+    bgUpdate((c) => pickBackground(c, m));
+    if (!(config.backgroundChange && inList)) rememberMedia(m, appConfig?.storageMode);
+  };
+
+  const addAgain = (m: MediaResult) => {
+    bgUpdate((c) => appendBackground(c, m));
     rememberMedia(m, appConfig?.storageMode);
   };
 
-  const onUpload = async (file: File) => applyMedia(await library.upload(file));
+  /** Removes a row; undo puts back just that background, unless another video has since been opened, then it restores the whole snapshot. */
+  const removeRow = (index: number) => {
+    const count = config.backgrounds.length;
+    pendingFocus.current = count > 1 ? { index: Math.min(index, count - 2), act: "remove" } : "browse";
+    const segment = config.backgrounds[index];
+    const snapshot = takeSnapshot(editorStore.getState());
+    const key = videoKey;
+    bgUpdate((c) => removeBackground(c, index));
+    if (template || !segment) return;
+    showToast(t("bgRemoved"), {
+      undo: () => {
+        if (editorStore.getState().videoKey === key) editorStore.getState().updateConfig((c) => insertBackground(c, index, segment));
+        else undoTo(editorStore, snapshot);
+      },
+    });
+  };
+
+  /** Opens the part picker of a video row, and shows the part in use. */
+  const partButton = (b: BackgroundSegment, index: number) => {
+    const m = b.media;
+    if (b.type !== "video" || !m) return null;
+    return (
+      <button
+        type="button"
+        className={`btn btn-quiet bg-part${m.trim ? " is-on" : ""}`}
+        aria-label={`${t("partButton")}: ${localDigits(index + 1, lang)}`}
+        onClick={() => setPreviewBg({ item: { ...m, type: "video" }, row: index })}
+      >
+        <Icon name="scissors" size={16} />
+        {m.trim ? <bdi dir="ltr">{trimText(m.trim, lang)}</bdi> : t("partButton")}
+      </button>
+    );
+  };
+
+  /** Adds each upload as it finishes; if another video was opened meanwhile, the rest are not added to it. */
+  const onUpload = async (files: File[]) => {
+    const key = videoStore.getState().videoKey;
+    const failure = await library.uploadAll(files, (m) => {
+      if (videoStore.getState().videoKey !== key) return;
+      bgUpdate((c) => addBackgrounds(c, [m]));
+      rememberMedia(m, appConfig?.storageMode);
+    });
+    if (failure) setError(failure.message);
+  };
 
   // The newest job for exactly this video; any change to the settings is a new video that can be queued.
   const jobConfig = useMemo(
@@ -408,10 +621,26 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const progress = Math.round((rendering?.progress ?? 0) * 100);
   const caption = useCaption(config);
   const selectedBg = config.backgrounds[0];
+  const several = Boolean(config.backgroundChange);
+  const attributions = [...new Set(config.backgrounds.map((b) => b.media?.attribution).filter((a): a is string => Boolean(a)))];
+  const bgKeys = rowKeys(config.backgrounds);
+  /** Only a timeline with the recitation loaded: the draft's lengths are guesses, too rough to show as times. */
+  const timeline = isComposed ? composed?.result.timeline : undefined;
+  /** Where each background is on screen; undefined until the exact timeline is known. */
+  const playSpans = useMemo(
+    () => (timeline && several && config.backgrounds.length > 1 ? backgroundSpans({ timeline, config }) : undefined),
+    [timeline, config, several],
+  );
+  /** Every position of the item, e.g. "1، 4" in Arabic. */
+  const orderOf = (m: MediaResult) => {
+    const hits = positionsOf(config.backgrounds, m);
+    if (!hits.length) return undefined;
+    return hits.map((i) => localDigits(i + 1, lang)).join(lang === "ar" ? "، " : ", ");
+  };
   const style = (patch: Partial<VideoConfig["style"]>) => setNested("style", { ...config.style, ...patch });
   const audio = (patch: Partial<VideoConfig["audio"]>) => setNested("audio", { ...config.audio, ...patch });
   const timing = (patch: Partial<VideoConfig["timing"]>) => setNested("timing", { ...config.timing, ...patch });
-  const view: VideoMode = isMushafMode(config.mode) ? "mushafPage" : "ayah";
+  const view: VideoMode = config.mode === "phrases" ? "phrases" : isMushafMode(config.mode) ? "mushafPage" : "ayah";
   const highlighting = needsWordTimings(config.mode);
   const highlightMode = withWordHighlight(view);
   const highlightBlocker = !canUseMode(highlightMode, caps)
@@ -422,6 +651,10 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
         ? t("needsWordTimings")
         : undefined;
   const pickView = (v: VideoMode) => {
+    if (v === "phrases") {
+      setConfig({ mode: "phrases" });
+      return;
+    }
     const lit = withWordHighlight(v);
     setConfig({ mode: highlighting && canUseMode(lit, caps) ? lit : v });
   };
@@ -551,7 +784,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                         isComposed ? `, ${t("seconds", { n: s.durationInSeconds.toFixed(1) })}` : ""
                       }`}
                       onClick={() => {
-                        player.current?.seekTo(restFrame(s));
+                        player.current?.seekTo(shown ? settledFrame(shown, s) : restFrame(s));
                         setPlayingAyah(k);
                         setSelectedAyah(k);
                       }}
@@ -590,7 +823,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
             <div className="fields">
               {template ? <p className="field-hint">{t("templateRangeHint")}</p> : <RangePicker />}
               <Section title={t("onScreen")}>
-                <div className="views" role="radiogroup" aria-label={t("mode")}>
+                <div className="views views-3" role="radiogroup" aria-label={t("mode")}>
                   {VIEWS.map((m) => {
                     const blocked = canUseMode(m, caps) ? undefined : t("connectQul");
                     return (
@@ -610,37 +843,41 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   })}
                 </div>
                 <p className="field-hint">{viewBlocker ?? t(`${view}Hint`)}</p>
-                <div className="switches">
-                  <Switch
-                    label={t("wordHighlight")}
-                    checked={highlighting}
-                    disabled={!highlighting && highlightBlocker != null}
-                    title={highlightBlocker}
-                    onChange={(on) => setConfig({ mode: on ? highlightMode : view })}
-                  />
-                </div>
-                {highlightBlocker ? <p className="field-hint">{highlightBlocker}</p> : null}
-                <SearchSelect
-                  label={t("tafsir")}
-                  value={config.tafsir ?? ""}
-                  placeholder={t("none")}
-                  options={[
-                    { value: "", label: t("none") },
-                    ...(config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir)
-                      ? [{ value: config.tafsir, label: config.tafsir }]
-                      : []),
-                    ...tafsirs.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
-                  ]}
-                  onChange={(v) => setConfig({ tafsir: v || null })}
-                />
-                {config.tafsir ? (
-                  <Slider
-                    label={t("tafsirFontSize")}
-                    min={24}
-                    max={96}
-                    value={config.style.tafsirFontSize}
-                    onChange={(tafsirFontSize) => style({ tafsirFontSize })}
-                  />
+                {view !== "phrases" ? (
+                  <>
+                    <div className="switches">
+                      <Switch
+                        label={t("wordHighlight")}
+                        checked={highlighting}
+                        disabled={!highlighting && highlightBlocker != null}
+                        title={highlightBlocker}
+                        onChange={(on) => setConfig({ mode: on ? highlightMode : view })}
+                      />
+                    </div>
+                    {highlightBlocker ? <p className="field-hint">{highlightBlocker}</p> : null}
+                    <SearchSelect
+                      label={t("tafsir")}
+                      value={config.tafsir ?? ""}
+                      placeholder={t("none")}
+                      options={[
+                        { value: "", label: t("none") },
+                        ...(config.tafsir && tafsirs.length && !tafsirs.some((x) => x.id === config.tafsir)
+                          ? [{ value: config.tafsir, label: config.tafsir }]
+                          : []),
+                        ...tafsirs.map((x) => ({ value: x.id, label: x.name, group: languageName(x.language, lang) })),
+                      ]}
+                      onChange={(v) => setConfig({ tafsir: v || null })}
+                    />
+                    {config.tafsir ? (
+                      <Slider
+                        label={t("tafsirFontSize")}
+                        min={24}
+                        max={96}
+                        value={config.style.tafsirFontSize}
+                        onChange={(tafsirFontSize) => style({ tafsirFontSize })}
+                      />
+                    ) : null}
+                  </>
                 ) : null}
                 <SearchSelect
                   label={t("translation")}
@@ -663,7 +900,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     <option value="soundOnly">{t("basmalaSoundOnly")}</option>
                   </Select>
                 </Field>
-                {config.translation && view === "mushafPage" ? (
+                {config.translation && (view === "mushafPage" || view === "phrases") ? (
                   <Slider
                     label={t("translationFontSize")}
                     min={20}
@@ -673,6 +910,28 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   />
                 ) : null}
               </Section>
+              {view === "phrases" ? (
+                <Section title={t("phrasesSection")}>
+                  <Slider
+                    label={t("phraseWords")}
+                    min={2}
+                    max={12}
+                    value={config.style.phraseWords ?? DEFAULT_PHRASE_WORDS}
+                    onChange={(phraseWords) => style({ phraseWords })}
+                  />
+                  {!missing.reciter && !reciterTimed ? <p className="field-hint">{t("phrasesEstimated")}</p> : null}
+                  {!template && phraseSlide ? (
+                    <PhraseEditor
+                      ayah={phraseSlide.ayah}
+                      config={config}
+                      onChange={setPhrase}
+                      onSeek={(word) => {
+                        if (phraseKey) pendingSeek.current = { key: phraseKey, word };
+                      }}
+                    />
+                  ) : null}
+                </Section>
+              ) : null}
             </div>
           )}
 
@@ -835,20 +1094,24 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                     { value: "dark", label: t("dark") },
                   ]}
                 />
-                <Group label={t("mushafPaper")}>
-                  <Segmented
-                    value={config.style.mushafPaper}
-                    onChange={(mushafPaper) => style({ mushafPaper })}
-                    options={PAPERS.map((value) => ({ value, label: t(`paper_${value}`) }))}
-                  />
-                </Group>
-                <Group label={t("mushafFrame")}>
-                  <Segmented
-                    value={config.style.mushafFrame}
-                    onChange={(mushafFrame) => style({ mushafFrame })}
-                    options={FRAMES.map((value) => ({ value, label: t(`frame_${value}`) }))}
-                  />
-                </Group>
+                {view !== "phrases" ? (
+                  <>
+                    <Group label={t("mushafPaper")}>
+                      <Segmented
+                        value={config.style.mushafPaper}
+                        onChange={(mushafPaper) => style({ mushafPaper })}
+                        options={PAPERS.map((value) => ({ value, label: t(`paper_${value}`) }))}
+                      />
+                    </Group>
+                    <Group label={t("mushafFrame")}>
+                      <Segmented
+                        value={config.style.mushafFrame}
+                        onChange={(mushafFrame) => style({ mushafFrame })}
+                        options={FRAMES.map((value) => ({ value, label: t(`frame_${value}`) }))}
+                      />
+                    </Group>
+                  </>
+                ) : null}
                 {isMushafMode(config.mode) ? (
                   <>
                     <Group label={t("mushafView")}>
@@ -897,7 +1160,9 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   <Slider label={t("fontSize")} min={32} max={120} value={config.style.fontSize} onChange={(fontSize) => style({ fontSize })} />
                 )}
                 <div className="switches">
-                  <Switch label={t("tajweedColors")} checked={config.style.tajweed} onChange={(tajweed) => style({ tajweed })} />
+                  {view !== "phrases" ? (
+                    <Switch label={t("tajweedColors")} checked={config.style.tajweed} onChange={(tajweed) => style({ tajweed })} />
+                  ) : null}
                   <Switch label={t("watermark")} checked={config.style.showWatermark} onChange={(showWatermark) => style({ showWatermark })} />
                 </div>
                 {config.style.showWatermark ? (
@@ -930,100 +1195,428 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
           )}
 
           {panel === "background" && (
-            <div className="fields">
+            <div className="fields" ref={bgFields}>
               {template ? <p className="field-hint">{t("templateBgHint")}</p> : null}
-              {selectedBg?.media?.attribution ? <p className="field-hint">{selectedBg.media.attribution}</p> : null}
-              <div className="btn-row">
-                <label className="btn btn-quiet">
+              <Segmented
+                label={t("background")}
+                value={several ? "several" : "one"}
+                onChange={(v) => {
+                  if ((v === "several") !== several) bgUpdate((c) => setSeveral(c, v === "several"));
+                }}
+                options={[
+                  { value: "one", label: t("bgOne") },
+                  { value: "several", label: t("bgSeveral") },
+                ]}
+              />
+              <div className="bg-head" ref={bgHead}>
+                <div ref={bgSwitch}>
+                  <Segmented
+                    value={shownBgView}
+                    onChange={switchBgView}
+                    options={[
+                      { value: "browse", label: t("bgBrowse") },
+                      { value: "edit", label: mediaCount ? t("bgEditCount", { n: localDigits(mediaCount, lang) }) : t("bgEdit") },
+                    ]}
+                  />
+                </div>
+              </div>
+              {shownBgView === "browse" ? (
+                <div className="bg-view" ref={browseRef}>
+                  <div className="bg-tools">
+              <form
+                className="media-search"
+                role="search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  bgViewStart("browse");
+                  void library.search(mediaQuery, portraitFrame);
+                }}
+              >
+                <input
+                  type="search"
+                  value={mediaQuery}
+                  placeholder={t("mediaSearchPlaceholder")}
+                  aria-label={t("mediaSearchPlaceholder")}
+                  onChange={(e) => {
+                    setMediaQuery(e.target.value);
+                    if (!e.target.value.trim() && library.query) void library.search("", portraitFrame);
+                  }}
+                />
+                <button type="submit" className="btn btn-quiet" disabled={library.searching}>
+                  {t("search")}
+                </button>
+                <label className="btn btn-quiet media-upload" title={t("upload")} aria-disabled={library.uploading ? true : undefined}>
                   <Icon name="upload" size={18} />
-                  {t("upload")}
                   <input
                     type="file"
                     accept="image/*,video/*"
-                    hidden
+                    aria-label={t("upload")}
+                    multiple={several}
+                    disabled={!!library.uploading}
                     onChange={(e) => {
-                      const f = e.target.files?.[0];
+                      const files = Array.from(e.target.files ?? []);
                       e.target.value = "";
-                      if (f) void onUpload(f).catch((err: Error) => setError(err.message));
+                      if (files.length) void onUpload(files);
                     }}
                   />
                 </label>
-                <button type="button" className={`btn btn-quiet${!selectedBg ? " is-on" : ""}`} onClick={() => setNested("backgrounds", [])}>
-                  {t("solidColor")}
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-quiet${selectedBg?.type === "gradient" ? " is-on" : ""}`}
-                  onClick={() =>
-                    setNested("backgrounds", [
-                      { type: "gradient", fromAyah: config.from, toAyah: config.to, gradient: [config.style.cardColor, "#ffffff"] },
-                    ])
-                  }
-                >
-                  {t("gradient")}
-                </button>
-              </div>
-              {selectedBg?.type === "image" || selectedBg?.type === "video" ? (
-                <>
-                  <div className="switches">
-                    <Switch label={t("mediaPanel")} checked={config.style.mediaPanel} onChange={(mediaPanel) => style({ mediaPanel })} />
-                  </div>
-                  {config.style.mediaPanel ? (
-                    <Section title={t("mediaPanel")}>
-                      <Group label={t("mediaPanelColor")}>
-                        <Segmented
-                          value={config.style.mediaPanelColor}
-                          onChange={(mediaPanelColor) => style({ mediaPanelColor })}
-                          options={(["auto", "white", "black"] as const).map((value) => ({
-                            value,
-                            label: t(`panel_${value}`),
-                          }))}
-                        />
-                      </Group>
-                      <Slider
-                        label={t("mediaPanelOpacity")}
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={1 - config.style.mediaPanelOpacity}
-                        display={percent(1 - config.style.mediaPanelOpacity)}
-                        onChange={(transparent) => style({ mediaPanelOpacity: 1 - transparent })}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-quiet"
-                        onClick={() => style({ mediaPanelColor: "auto", mediaPanelOpacity: 0.9 })}
-                      >
-                        {t("mediaPanelReset")}
-                      </button>
-                    </Section>
-                  ) : null}
-                </>
-              ) : null}
+              </form>
+                    <UploadHint uploading={library.uploading} />
+                    <div className="media-kinds">
               <Segmented
                 value={library.mediaKind}
-                onChange={library.setMediaKind}
+                onChange={(kind) => {
+                  library.setMediaKind(kind);
+                  bgViewStart("browse");
+                }}
                 options={[
                   { value: "image", label: t("images") },
                   { value: "video", label: t("videos") },
                 ]}
               />
+                      <FavouritesButton library={library} />
+                    </div>
+                  </div>
+                  {several && !mediaCount ? <p className="field-hint">{t("bgBrowseHint")}</p> : null}
+              {library.mediaNote ? <p className="notice warn">{library.mediaNote}</p> : null}
+              {library.mediaNote && library.mediaKind === "video" && /settings/i.test(library.mediaNote) ? (
+                <Link className="btn btn-quiet" to="/settings">
+                  {t("openSettings")}
+                </Link>
+              ) : null}
+              {library.query && !library.searching && !library.media.length && !library.mediaNote ? (
+                <p className="field-hint">{t("mediaNoResults")}</p>
+              ) : null}
+              <MediaSections
+                library={library}
+                isSelected={(m) => isInList(config.backgrounds, m)}
+                orderOf={several ? orderOf : undefined}
+                onAddAgain={several ? addAgain : undefined}
+                partOf={(m) => config.backgrounds[positionsOf(config.backgrounds, m).at(-1) ?? -1]?.media?.trim}
+                onPart={(m) => {
+                  bgUpdate((c) => setTrim(c, positionsOf(c.backgrounds, m).at(-1) ?? -1, m.trim, m.duration));
+                  library.rememberPart(m);
+                }}
+                actionLabel={(_m, on) => (several ? t(on ? "removeBackground" : "addBackground") : t(on ? "selectedBackground" : "useBackground"))}
+                actionDisabled={(_m, on) => !several && on}
+                onPick={applyMedia}
+                isFavourite={library.isFavourite}
+                onFavourite={library.toggleFavourite}
+              />
               <p className="field-hint">
                 {t("peopleFiltered")} {t("mediaSaved")}
               </p>
-              {library.mediaNote ? <p className="notice warn">{library.mediaNote}</p> : null}
-              {library.media.length ? (
-                <MediaGrid items={library.media} isSelected={(m) => selectedBg?.media?.id === m.id} onPick={applyMedia} />
-              ) : null}
-              {library.mediaDone ? (
-                <p className="field-hint">{t("mediaExhausted")}</p>
+                </div>
               ) : (
-                <button type="button" className="btn btn-quiet load-more" disabled={library.searching} onClick={() => void library.loadMore(library.mediaKind)}>
-                  {library.searching ? t("searching") : t("loadMore")}
-                </button>
+                <div className="bg-view" ref={editRef}>
+                  {mediaCount === 0 ? (
+                    <>
+                      <p className="field-hint">{t("bgEmpty")}</p>
+                      <button type="button" className="btn btn-quiet" onClick={() => switchBgView("browse")}>
+                        {t("bgBrowse")}
+                      </button>
+                    </>
+                  ) : null}
+                  {!several ? (
+                    <>
+                      <div className="btn-row">
+                        <button type="button" className={`btn btn-quiet${!selectedBg ? " is-on" : ""}`} onClick={() => setNested("backgrounds", [])}>
+                          {t("solidColor")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-quiet${selectedBg?.type === "gradient" ? " is-on" : ""}`}
+                          onClick={() =>
+                            setNested("backgrounds", [
+                              { type: "gradient", fromAyah: config.from, toAyah: config.to, gradient: [config.style.cardColor, "#ffffff"] },
+                            ])
+                          }
+                        >
+                          {t("gradient")}
+                        </button>
+                      </div>
+                      {selectedBg?.media && (selectedBg.type === "image" || selectedBg.type === "video") ? (
+                        <ol className="bg-list">
+                          <li className="bg-row single">
+                            <button
+                              type="button"
+                              className="bg-thumb"
+                              aria-label={t("previewMedia")}
+                              title={t("previewMedia")}
+                              onClick={() => setPreviewBg({ item: { ...selectedBg.media!, type: selectedBg.type === "video" ? "video" : "image" }, row: 0 })}
+                            >
+                              {selectedBg.media.previewUrl || selectedBg.type !== "video" ? (
+                                <img src={selectedBg.media.previewUrl ?? selectedBg.media.url} alt="" loading="lazy" />
+                              ) : (
+                                <video src={selectedBg.media.url} preload="metadata" muted playsInline />
+                              )}
+                            </button>
+                            <span className="bg-text">
+                              {t(selectedBg.type === "video" ? "bgVideo" : "bgPhoto")}
+                              {selectedBg.media.photographer ? ` · ${selectedBg.media.photographer}` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              data-act="remove"
+                              className="btn btn-quiet bg-icon"
+                              aria-label={t("removeBackgroundN", { n: localDigits(1, lang) })}
+                              title={t("removeBackgroundN", { n: localDigits(1, lang) })}
+                              onClick={() => {
+                                pendingFocus.current = "browse";
+                                bgUpdate((c) => removeBackground(c, 0));
+                              }}
+                            >
+                              <Icon name="close" size={18} />
+                            </button>
+                          </li>
+                        </ol>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      {mediaCount ? <p className="field-hint">{t("bgSeveralHint")}</p> : null}
+                      {playSpans && timeline ? (
+                        <BackgroundTimeline
+                          spans={playSpans}
+                          backgrounds={config.backgrounds}
+                          fps={timeline.fps}
+                          totalFrames={timeline.totalFrames}
+                          lang={lang}
+                          onPick={(index, frame) => {
+                            player.current?.seekTo(frame);
+                            const row = bgList.current?.children[index] as HTMLElement | undefined;
+                            row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                            setFlashRow(index);
+                          }}
+                        />
+                      ) : several && !template && config.backgrounds.length >= 2 ? (
+                        <button type="button" className="btn btn-quiet btn-sm" disabled={composing} onClick={() => void compose(false)}>
+                          {t(composing ? "composing" : "showTiming")}
+                        </button>
+                      ) : null}
+                      {config.backgrounds.length ? (
+                        <ol className={`bg-list${sort.drag ? " sorting" : ""}`} ref={bgList}>
+                          {config.backgrounds.map((b, i) => {
+                            const m = b.media;
+                            if (!m) return null;
+                            const n = localDigits(i + 1, lang);
+                            const last = i === config.backgrounds.length - 1;
+                            const times = playSpans && timeline ? playTimes(playSpans, i, timeline.fps) : undefined;
+                            return (
+                              <li
+                                key={bgKeys[i]}
+                                data-index={i}
+                                className={`bg-row${config.backgrounds.length > 1 ? " sortable" : ""}${sort.drag?.from === i ? " dragging" : ""}${flashRow === i ? " flash" : ""}`}
+                                onAnimationEnd={() => setFlashRow(undefined)}
+                                style={sort.rowStyle(i)}
+                                onPointerDown={(e) => sort.onPointerDown(e, i)}
+                              >
+                                {config.backgrounds.length > 1 ? (
+                                  <span className="bg-grip" title={t("dragToReorder")} aria-hidden="true">
+                                    <Icon name="grip" size={18} />
+                                  </span>
+                                ) : null}
+                                <span className="bg-num">{n}</span>
+                                <button type="button" className="bg-thumb" aria-label={t("previewMedia")} title={t("previewMedia")} onClick={() => setPreviewBg({ item: { ...m, type: b.type === "video" ? "video" : "image" }, row: i })}>
+                                  {m.previewUrl || b.type !== "video" ? (
+                                    <img src={m.previewUrl ?? m.url} alt="" loading="lazy" />
+                                  ) : (
+                                    <video src={m.url} preload="metadata" muted playsInline />
+                                  )}
+                                </button>
+                                <span className="bg-text">
+                                  <span className="bg-name">
+                                    {t(b.type === "video" ? "bgVideo" : "bgPhoto")}
+                                    {m.photographer ? ` · ${m.photographer}` : ""}
+                                  </span>
+                                  {times ? <PlayTimes ranges={times} lang={lang} /> : null}
+                                </span>
+                                <span className="bg-move">
+                                  <button
+                                    type="button"
+                                    data-act="earlier"
+                                    className="btn btn-quiet bg-icon"
+                                    aria-label={t("moveEarlier", { n })}
+                                    title={t("moveEarlier", { n })}
+                                    disabled={i === 0}
+                                    onClick={() => {
+                                      pendingFocus.current = { index: i - 1, act: "earlier" };
+                                      bgUpdate((c) => moveBackground(c, i, -1));
+                                    }}
+                                  >
+                                    <Icon name="up" size={18} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-act="later"
+                                    className="btn btn-quiet bg-icon"
+                                    aria-label={t("moveLater", { n })}
+                                    title={t("moveLater", { n })}
+                                    disabled={last}
+                                    onClick={() => {
+                                      pendingFocus.current = { index: i + 1, act: "later" };
+                                      bgUpdate((c) => moveBackground(c, i, 1));
+                                    }}
+                                  >
+                                    <Icon name="down" size={18} />
+                                  </button>
+                                </span>
+                                <button
+                                  type="button"
+                                  data-act="duplicate"
+                                  className="btn btn-quiet bg-icon"
+                                  aria-label={t("duplicateBackground", { n })}
+                                  title={t("duplicateBackground", { n })}
+                                  onClick={() => {
+                                    pendingFocus.current = { index: i + 1, act: "duplicate" };
+                                    bgUpdate((c) => duplicateBackground(c, i));
+                                  }}
+                                >
+                                  <Icon name="copy" size={18} />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-act="remove"
+                                  className="btn btn-quiet bg-icon"
+                                  aria-label={t("removeBackgroundN", { n })}
+                                  title={t("removeBackgroundN", { n })}
+                                  onClick={() => removeRow(i)}
+                                >
+                                  <Icon name="close" size={18} />
+                                </button>
+                                {config.backgrounds.length > 1 ? null : partButton(b, i)}
+                                {config.backgrounds.length > 1 ? (
+                                  <BackgroundPlay
+                                    n={n}
+                                    config={config}
+                                    background={b}
+                                    lang={lang}
+                                    selectedAyah={selectedAyah}
+                                    cut={isCutShort(b, times ?? [])}
+                                    onChange={(play) => bgUpdate((c) => setPlay(c, i, play))}
+                                  >
+                                    {partButton(b, i)}
+                                  </BackgroundPlay>
+                                ) : null}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      ) : null}
+                    </>
+                  )}
+              {several && config.backgrounds.length >= 2 ? (
+                <Group label={t("bgChange")}>
+                  <Segmented
+                    value={config.backgroundChange?.by ?? "seconds"}
+                    onChange={(by) => {
+                      if (by !== (config.backgroundChange?.by ?? "seconds")) bgUpdate((c) => ({ backgroundChange: { by, seconds: c.backgroundChange?.seconds ?? 8 } }));
+                    }}
+                    options={[
+                      { value: "seconds", label: t("bgBySeconds") },
+                      { value: "end", label: t("bgByEnd") },
+                      { value: "ayah", label: t("bgByAyah") },
+                    ]}
+                  />
+                  {config.backgrounds.some((b) => b.play) ? <p className="field-hint">{t("playGeneralHint")}</p> : null}
+                  {config.backgroundChange?.by === "end" ? <p className="field-hint">{t("bgByEndHint")}</p> : null}
+                  {config.backgroundChange?.by === "ayah" ? <p className="field-hint">{t("bgByAyahHint")}</p> : null}
+                  {config.backgroundChange?.by === "seconds" || (config.backgroundChange?.by === "end" && config.backgrounds.some((b) => !b.media?.duration)) ? (
+                    <>
+                      <Slider
+                        label={t(config.backgroundChange.by === "end" ? "bgPhotoSeconds" : "bgSeconds")}
+                        min={3}
+                        max={30}
+                        step={1}
+                        value={config.backgroundChange?.seconds ?? 8}
+                        display={t("bgSecondsValue", { n: localDigits(config.backgroundChange?.seconds ?? 8, lang) })}
+                        onChange={(seconds) => bgUpdate((c) => ({ backgroundChange: { by: c.backgroundChange?.by ?? "seconds", seconds } }))}
+                      />
+                      {config.backgroundChange.by === "seconds" ? <p className="field-hint">{t("bgSecondsHint")}</p> : null}
+                    </>
+                  ) : null}
+                </Group>
+              ) : null}
+              {attributions.length ? <p className="field-hint">{attributions.join(" · ")}</p> : null}
+              {selectedBg?.type === "image" || selectedBg?.type === "video" ? (
+                <>
+                  {view !== "phrases" ? (
+                    <>
+                      <div className="switches">
+                        <Switch label={t("mediaPanel")} checked={config.style.mediaPanel} onChange={(mediaPanel) => style({ mediaPanel })} />
+                      </div>
+                      {config.style.mediaPanel ? (
+                        <Section title={t("mediaPanel")}>
+                          <Group label={t("mediaPanelColor")}>
+                            <Segmented
+                              value={config.style.mediaPanelColor}
+                              onChange={(mediaPanelColor) => style({ mediaPanelColor })}
+                              options={(["auto", "white", "black"] as const).map((value) => ({
+                                value,
+                                label: t(`panel_${value}`),
+                              }))}
+                            />
+                          </Group>
+                          <Slider
+                            label={t("mediaPanelOpacity")}
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={1 - config.style.mediaPanelOpacity}
+                            display={percent(1 - config.style.mediaPanelOpacity)}
+                            onChange={(transparent) => style({ mediaPanelOpacity: 1 - transparent })}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-quiet"
+                            onClick={() => style({ mediaPanelColor: "auto", mediaPanelOpacity: 0.9 })}
+                          >
+                            {t("mediaPanelReset")}
+                          </button>
+                        </Section>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <Slider
+                    label={t("mediaDim")}
+                    min={0}
+                    max={0.9}
+                    step={0.05}
+                    value={config.style.mediaDim ?? (view === "phrases" ? DEFAULT_PHRASE_DIM : 0)}
+                    display={percent(config.style.mediaDim ?? (view === "phrases" ? DEFAULT_PHRASE_DIM : 0))}
+                    onChange={(mediaDim) => style({ mediaDim })}
+                  />
+                </>
+              ) : null}
+                </div>
               )}
             </div>
           )}
+
+          {previewBg ? (
+            <MediaPreview
+              item={previewBg.item}
+              action={t("partDone")}
+              disabled={false}
+              onPick={(m) => {
+                const changed = !sameTrim(m.trim, previewBg.item.trim);
+                if (changed || (m.duration && !previewBg.item.duration)) bgUpdate((c) => setTrim(c, previewBg.row, m.trim, m.duration));
+                if (changed) library.rememberPart(m);
+              }}
+              onRemove={() => removeRow(previewBg.row)}
+              onAddAgain={
+                several
+                  ? (m) => {
+                      bgUpdate((c) => setTrim({ ...c, ...duplicateBackground(c, previewBg.row) }, previewBg.row + 1, m.trim));
+                      rememberMedia(m, appConfig?.storageMode);
+                    }
+                  : undefined
+              }
+              favourite={library.isFavourite(previewBg.item)}
+              onFavourite={library.toggleFavourite}
+              onClose={() => setPreviewBg(undefined)}
+            />
+          ) : null}
 
           {panel === "presets" && <PresetsPanel />}
         </div>

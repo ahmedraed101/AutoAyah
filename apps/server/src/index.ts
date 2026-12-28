@@ -22,7 +22,7 @@ import {
   type Job,
   type VideoConfig,
 } from "@autoayah/core";
-import { restFrame } from "@autoayah/templates";
+import { settledFrame } from "@autoayah/templates";
 import {
   createFsCache,
   createResolver,
@@ -40,6 +40,7 @@ import {
   detectorStatus,
   ensureAmbienceFiles,
   searchMedia,
+  stockProviders,
   trackUnsplashDownload,
   warmDetector,
 } from "@autoayah/media";
@@ -48,7 +49,7 @@ import { openDb } from "./db/index.js";
 import { DownloadManager, DownloadRequestSchema } from "./downloads.js";
 import { LEGACY_DEFAULT_SECRET, loadEnv } from "./env.js";
 import { errorMessage, handle, notFound } from "./http.js";
-import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, backgroundKey, previewKey } from "./media-library.js";
+import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, UNSPLASH_VIDEO_MESSAGE, backgroundKey, previewKey } from "./media-library.js";
 import { mountMcp } from "./mcp.js";
 import { outputFiles, thumbRoute } from "./mediaRoutes.js";
 import { openApiSpec } from "./openapi.js";
@@ -73,7 +74,20 @@ store.warnIfUnreadable();
 // Verdicts recorded while the detector was unavailable were never checked; drop them so they get re-checked.
 db.deleteVerdictsByMethod("unchecked");
 const cache = createFsCache(env.dataDir);
-const mediaLibrary = new MediaLibrary(db, cache);
+const mediaLibrary = new MediaLibrary(db, cache, path.join(env.dataDir, "uploads"));
+// Hosted mode keeps saved media in the browser, so the server does not collect visitors' media.
+if (env.APP_MODE === "self_hosted") {
+  mediaLibrary.seedSaved(() =>
+    db.listJobs().flatMap((job) => {
+      try {
+        const parsed = VideoConfigSchema.safeParse(JSON.parse(job.config_json));
+        return parsed.success ? [{ config: parsed.data, at: job.created_at }] : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+}
 
 if (env.APP_MODE === "hosted" && !env.APP_PASSWORD) {
   console.warn("[autoayah] APP_MODE=hosted without APP_PASSWORD: anyone who can reach this server can render videos.");
@@ -339,6 +353,7 @@ app.use(
     getJob: (id) => queue.get(id),
     thumbsDir,
     makeJpeg: (file) => firstFrameJpeg(file, /\.png$/i.test(file) ? 0 : 1, 320).catch(() => firstFrameJpeg(file, 0, 320)),
+    fullJpeg: (job, file, at) => thumbnailJpeg(job.config, file, at),
   }),
 );
 app.get("/api/jobs/:id/events", (req, res) => {
@@ -650,19 +665,26 @@ app.get("/api/youtube/quota", (_req, res) => {
 /**
  * Where the thumbnail should come from: the first ayah on screen, fully faded in. A video with a recited
  * or written Basmalah opens with that slide instead, and every slide after the first takes a few frames to
- * fade in — `restFrame` is where the app itself lands when jumping to an ayah.
+ * fade in — `settledFrame` is where the app lands once that fade is done.
  */
 async function thumbnailFrame(config: VideoConfig): Promise<{ at: number; duration: number }> {
   try {
-    const { timeline } = await preview(config);
+    const props = await preview(config);
+    const { timeline } = props;
     const slide = timeline.slides.find((s) => !s.ayah.basmalaIntro);
-    return { at: slide ? restFrame(slide) / timeline.fps : 0, duration: timeline.totalSeconds };
+    return { at: slide ? settledFrame(props, slide) / timeline.fps : 0, duration: timeline.totalSeconds };
   } catch {
     return { at: 0, duration: 0 }; // the literal first frame is a fine fallback
   }
 }
 
 const thumbnailAt = async (config: VideoConfig) => (await thumbnailFrame(config)).at;
+
+/** The frame a thumbnail is cut from: `at` seconds, else the first ayah. A time past the end gets the opening frame. */
+async function thumbnailJpeg(config: VideoConfig, file: string, at?: number): Promise<Buffer> {
+  const seconds = at ?? (await thumbnailAt(config));
+  return firstFrameJpeg(file, seconds).catch(() => firstFrameJpeg(file, 0));
+}
 
 /** The MP4 a published video is read from; the thumbnail is always a frame of the finished render. */
 function finishedMp4(jobId: string): { job: Job; file: string } | { error: string } {
@@ -703,9 +725,7 @@ app.get(
     const found = finishedMp4(String(req.params.jobId));
     if ("error" in found) throw new Error(found.error);
     const asked = z.coerce.number().min(0).max(6 * 60 * 60).safeParse(req.query.at);
-    const at = asked.success ? asked.data : await thumbnailAt(found.job.config);
-    // A nudge past the last frame still answers with a picture: the opening one is nearest to the choice.
-    const jpeg = await firstFrameJpeg(found.file, at).catch(() => firstFrameJpeg(found.file, 0));
+    const jpeg = await thumbnailJpeg(found.job.config, found.file, asked.success ? asked.data : undefined);
     res.set("Cache-Control", "no-store").type("image/jpeg").send(jpeg);
   }),
 );
@@ -960,6 +980,32 @@ app.post(
   }),
 );
 
+const SavedSegSchema = z.object({ type: z.enum(["image", "video"]), media: MediaRefSchema });
+app.get(
+  "/api/media/saved",
+  handle(async (req, res) => {
+    if (env.storageMode !== "db") return void res.json({ favourites: [], recent: [] });
+    res.json(await mediaLibrary.saved(mediaKind(req.query.kind)));
+  }),
+);
+app.post(
+  "/api/media/used",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    mediaLibrary.markUsed(SavedSegSchema.parse(req.body));
+    res.json({ ok: true });
+  }),
+);
+app.post(
+  "/api/media/favourite",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const body = SavedSegSchema.extend({ on: z.boolean() }).parse(req.body);
+    mediaLibrary.setFavourite(body, body.on);
+    res.json({ ok: true });
+  }),
+);
+
 const sendCachedMedia = (keyOf: (hash: string) => string) =>
   handle(async (req, res) => {
     const hash = String(req.params.hash);
@@ -984,8 +1030,11 @@ app.post(
     const kind = mediaKind(req.body?.kind);
     const page = Math.min(50, Math.max(1, Math.floor(Number(req.body?.page) || 1)));
     const keys = stockKeys(req.body);
-    if (!keys.pexels && !keys.unsplash && !keys.pixabay) throw new Error("Add at least one stock media API key in Settings");
-    const found = await searchMedia(keys, query, kind, page);
+    if (!stockProviders(keys, kind).length) {
+      throw new Error(kind === "video" && keys.unsplash ? UNSPLASH_VIDEO_MESSAGE : "Add at least one stock media API key in Settings");
+    }
+    const portrait = req.body?.portrait === true;
+    const found = await searchMedia(keys, query, kind, page, portrait);
     const { items: results, unchecked } = await mediaLibrary.admit(found.results, kind);
     res.json({ results, unchecked, page, hasMore: found.hasMore && page < 50, detector: detectorStatus(), ambience: BUNDLED_AMBIENCE });
   }),

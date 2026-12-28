@@ -1,0 +1,301 @@
+/* Part picker: two overlaid range inputs; only their thumbs take pointer events. */
+.part-picker {
+  display: grid;
+  gap: 10px;
+}
+
+.part-track {
+  position: relative;
+  height: 44px;
+  direction: ltr;
+}
+
+.part-rail,
+.part-fill,
+.part-playhead {
+  position: absolute;
+  pointer-events: none;
+}
+
+.part-rail {
+  inset-inline: 20px;
+  top: 50%;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.part-fill {
+  top: 50%;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 4px;
+  background: var(--turq);
+}
+
+.part-playhead {
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  margin-inline-start: -1px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
+.part-track input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.part-track input[type="range"]::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.part-track input[type="range"]::-moz-range-track {
+  background: transparent;
+}
+
+.part-track input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 4px solid var(--surface);
+  background: var(--turq);
+  cursor: grab;
+}
+
+.part-track input[type="range"]::-moz-range-thumb {
+  pointer-events: auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 4px solid var(--surface);
+  background: var(--turq);
+  cursor: grab;
+}
+
+.part-track input[type="range"]:focus-visible {
+  outline: none;
+}
+
+.part-track input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.part-track input[type="range"]:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.part-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.part-chip {
+  min-height: 40px;
+  padding-inline: 12px;
+  font-size: 14px;
+}
+
+.part-chip[aria-pressed="true"] {
+  border-color: var(--turq);
+  background: var(--turq-soft);
+}
+
+.part-summary {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* Media preview: a capped video, a sticky action row, a favourite heart. */
+.media-preview .media-preview-media {
+  max-height: min(40dvh, 340px);
+}
+
+.media-preview .modal-actions {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  padding-block: 8px;
+  background: var(--surface);
+}
+
+.media-preview-gap {
+  flex: 1;
+}
+
+.media-preview-icon {
+  padding-inline: 12px;
+}
+
+.media-preview-fav[aria-pressed="true"] {
+  color: var(--tomato);
+}
+
+/* Keeps the five buttons of a picked item on one line on phones. */
+@media (max-width: 420px) {
+  .media-preview .modal-actions {
+    gap: 6px;
+  }
+
+  .media-preview .modal-actions .btn {
+    padding-inline: 12px;
+  }
+
+  .media-preview .modal-actions .media-preview-icon {
+    padding-inline: 8px;
+  }
+}
+
+/* An upload label while a file is going up. */
+label[aria-disabled="true"] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Background timeline: one proportional span per stretch of the video. */
+.bg-timeline {
+  display: grid;
+  gap: 4px;
+}
+
+.bg-tl-strip {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+
+.bg-tl-strip.many {
+  gap: 0;
+}
+
+.bg-tl-span {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  color: #fff;
+  background-color: var(--surface-2);
+  background-position: center;
+  background-size: cover;
+  cursor: pointer;
+}
+
+.bg-tl-span:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+}
+
+.bg-tl-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.bg-tl-num {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgb(0 0 0 / 0.3);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+}
+
+@container (min-width: 22px) {
+  .bg-tl-num {
+    display: grid;
+  }
+}
+
+.bg-tl-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Edit rows: the part button shares the timing line. */
+.bg-part {
+  min-height: 34px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.bg-play .bg-part {
+  flex: 0 0 auto;
+}
+
+.bg-row > .bg-part {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.bg-row.flash {
+  animation: bg-flash 900ms ease-out;
+}
+
+@keyframes bg-flash {
+  from {
+    border-color: var(--turq);
+    background: var(--turq-soft);
+  }
+}
+
+/* Photos or videos, and the favourites filter, on one line. */
+.media-kinds {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.fav-filter {
+  gap: 6px;
+  padding-inline: 14px;
+}
+
+.fav-filter[aria-pressed="true"] {
+  border-color: var(--turq);
+  background: var(--turq-soft);
+}
+
+.fav-filter[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+.media-preview-fav[aria-pressed="true"] svg {
+  fill: currentColor;
+}

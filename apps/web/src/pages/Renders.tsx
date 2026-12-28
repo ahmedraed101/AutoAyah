@@ -11,6 +11,7 @@ import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
+import { ThumbnailDownload } from "../components/ThumbnailDownload";
 import { VideoThumb } from "../components/VideoThumb";
 import { isActive } from "../jobs";
 import { matchesQuery, useSearchTexts } from "../search";
@@ -409,6 +410,7 @@ function RenderRow({
             <span className="label-wide">{t("download")}</span>
           </a>
         ) : null}
+        <ThumbnailDownload job={job} />
         {job.status === "done" && /\.(mp4|webm)$/i.test(url) ? <PublishToYouTube job={job} /> : null}
         {retryable(job) ? (
           <button type="button" className="btn btn-quiet" aria-label={t("retry")} onClick={() => onAction(api.retryJob(job.id))}>

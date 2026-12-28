@@ -79,17 +79,26 @@ export const BACKGROUND_KEYWORDS: Record<"image" | "video", string[]> = {
     "calm lake",
     "sky",
     "sea aerial",
+    "night rain window",
+    "empty street night",
+    "snow night",
+    "street lights night",
+    "moon clouds",
+    "candle flame dark",
+    "foggy road",
+    "stormy sea",
   ],
 };
 
 const PER_PAGE = 15;
 
-async function pexelsSearch(key: string, query: string, kind: "image" | "video", page: number): Promise<SearchPage> {
+async function pexelsSearch(key: string, query: string, kind: "image" | "video", page: number, portrait = false): Promise<SearchPage> {
   const q = sanitizeQuery(query);
+  const orientation = portrait ? "&orientation=portrait" : "";
   const url =
     kind === "video"
-      ? `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}`
-      : `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}`;
+      ? `https://api.pexels.com/videos/search?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}${orientation}`
+      : `https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}${orientation}`;
   const res = await fetch(url, { headers: { Authorization: key } });
   if (!res.ok) throw new ProviderError("pexels", res.status);
   const json = (await res.json()) as {
@@ -147,10 +156,11 @@ function pickVideoFile<T extends { link: string; width: number | null; height: n
   return [...(fits.length ? fits : pool)].sort(byArea)[0];
 }
 
-async function unsplashSearch(key: string, query: string, page: number): Promise<SearchPage> {
+async function unsplashSearch(key: string, query: string, page: number, portrait = false): Promise<SearchPage> {
   const q = sanitizeQuery(query);
+  const orientation = portrait ? "&orientation=portrait" : "";
   const res = await fetch(
-    `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}&content_filter=high`,
+    `https://api.unsplash.com/search/photos?query=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}&content_filter=high${orientation}`,
     { headers: { Authorization: `Client-ID ${key}` } },
   );
   if (!res.ok) throw new ProviderError("unsplash", res.status);
@@ -185,12 +195,13 @@ async function unsplashSearch(key: string, query: string, page: number): Promise
   return { results, hasMore: page < json.total_pages };
 }
 
-async function pixabaySearch(key: string, query: string, kind: "image" | "video", page: number): Promise<SearchPage> {
+async function pixabaySearch(key: string, query: string, kind: "image" | "video", page: number, portrait = false): Promise<SearchPage> {
   const q = sanitizeQuery(query);
+  const orientation = portrait && kind === "image" ? "&orientation=vertical" : "";
   const base =
     kind === "video"
       ? `https://pixabay.com/api/videos/?key=${key}&q=${encodeURIComponent(q)}&per_page=${PER_PAGE}&page=${page}`
-      : `https://pixabay.com/api/?key=${key}&q=${encodeURIComponent(q)}&image_type=photo&per_page=${PER_PAGE}&page=${page}&safesearch=true`;
+      : `https://pixabay.com/api/?key=${key}&q=${encodeURIComponent(q)}&image_type=photo&per_page=${PER_PAGE}&page=${page}&safesearch=true${orientation}`;
   const res = await fetch(base);
   if (!res.ok) throw new ProviderError("pixabay", res.status);
   const json = (await res.json()) as {
@@ -250,10 +261,17 @@ export function stockProviders(keys: ProviderKeys, kind: "image" | "video"): Sto
   return all.filter((p) => keys[p] && (p !== "unsplash" || kind === "image"));
 }
 
-export function searchProvider(provider: StockProvider, key: string, query: string, kind: "image" | "video", page: number): Promise<SearchPage> {
-  if (provider === "pexels") return pexelsSearch(key, query, kind, page);
-  if (provider === "unsplash") return unsplashSearch(key, query, page);
-  return pixabaySearch(key, query, kind, page);
+export function searchProvider(
+  provider: StockProvider,
+  key: string,
+  query: string,
+  kind: "image" | "video",
+  page: number,
+  portrait = false,
+): Promise<SearchPage> {
+  if (provider === "pexels") return pexelsSearch(key, query, kind, page, portrait);
+  if (provider === "unsplash") return unsplashSearch(key, query, page, portrait);
+  return pixabaySearch(key, query, kind, page, portrait);
 }
 
 export async function searchMedia(
@@ -261,8 +279,9 @@ export async function searchMedia(
   query: string,
   kind: "image" | "video" = "image",
   page = 1,
+  portrait = false,
 ): Promise<SearchPage> {
-  const searches = stockProviders(keys, kind).map((p) => searchProvider(p, keys[p]!, query, kind, page));
+  const searches = stockProviders(keys, kind).map((p) => searchProvider(p, keys[p]!, query, kind, page, portrait));
 
   const settled = await Promise.allSettled(searches);
   const pages = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));

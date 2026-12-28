@@ -44,11 +44,15 @@ type State = {
   appConfig?: AppConfig;
   theme: "dark" | "light";
   lang: "en" | "ar";
+  /** Raised whenever another video replaces the one open, so a pending undo knows the video changed. */
+  videoKey: number;
   /** `ayahKey(surah, ayah)` of the ayah picked on the timeline. */
   selectedAyah?: string;
   panel: Panel;
   /** Returns false (and sets `configError`) when the result is not a valid config. */
   setConfig: (patch: Partial<VideoConfig>) => boolean;
+  /** Like `setConfig`, but the patch is computed from the config at the time of the call, so late async results do not overwrite newer edits. */
+  updateConfig: (fn: (c: VideoConfig) => Partial<VideoConfig>) => boolean;
   setNested: <K extends keyof VideoConfig>(key: K, value: VideoConfig[K]) => void;
   setPanel: (p: Panel) => void;
   setTheme: (t: "dark" | "light") => void;
@@ -88,6 +92,10 @@ function normalize(prev: VideoConfig, next: VideoConfig): VideoConfig {
   return { ...next, from: Math.min(from, to), to };
 }
 
+/** A patch value of undefined removes the key, so an optional field is absent rather than undefined (the hash stays stable). */
+const withoutUndefined = (c: VideoConfig): VideoConfig =>
+  Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as VideoConfig;
+
 const issueText = (error: { issues: { path: PropertyKey[]; message: string }[] }) =>
   error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
 
@@ -115,8 +123,16 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
     theme: stored("aa-theme", ["dark", "light"] as const, "dark"),
     lang: stored("aa-lang", ["en", "ar"] as const, "ar"),
     panel: "ayat",
+    videoKey: 0,
     setConfig: (patch) => {
-      set((s) => apply(s, { ...s.config, ...patch }, patch));
+      set((s) => apply(s, withoutUndefined({ ...s.config, ...patch }), patch));
+      return !get().configError;
+    },
+    updateConfig: (fn) => {
+      set((s) => {
+        const patch = fn(s.config);
+        return apply(s, withoutUndefined({ ...s.config, ...patch }), patch);
+      });
       return !get().configError;
     },
     setNested: (key, value) => set((s) => apply(s, { ...s.config, [key]: value })),
@@ -147,13 +163,14 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
         set({ configError: issueText(parsed.error) });
         return false;
       }
-      set({
+      set((s) => ({
         config: parsed.data,
         configError: undefined,
         missing: { surah: false, reciter: false },
         project: { id: p.id, title: p.title ?? null, saved: parsed.data },
         selectedAyah: undefined,
-      });
+        videoKey: s.videoKey + 1,
+      }));
       return true;
     },
     applyPreset: (settings) => {
@@ -166,26 +183,28 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
       return !get().configError;
     },
     newVideo: (settings) => {
-      set({
+      set((s) => ({
         config: defaultConfig,
         missing: { surah: true, reciter: true },
         project: undefined,
         panel: "ayat",
         selectedAyah: undefined,
         configError: undefined,
-      });
+        videoKey: s.videoKey + 1,
+      }));
       if (settings) get().applyPreset(settings);
       set((s) => ({ start: { config: s.config, missing: s.missing } }));
     },
     restore: (snapshot) =>
-      set({
+      set((s) => ({
         config: snapshot.config,
         missing: snapshot.missing,
         project: snapshot.project,
         start: snapshot.start,
         selectedAyah: undefined,
         configError: undefined,
-      }),
+        videoKey: s.videoKey + 1,
+      })),
     setSelectedAyah: (selectedAyah) => set({ selectedAyah }),
   }));
 }

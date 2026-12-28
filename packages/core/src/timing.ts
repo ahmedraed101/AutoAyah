@@ -1,4 +1,5 @@
 import { ASPECT_RATIOS, FPS, READING_SPEEDS, type AspectRatio } from "./constants.js";
+import { phraseSpans, type PhraseSpan } from "./phrases.js";
 import { holdOverride } from "./ranges.js";
 import { isMushafMode, type ResolvedAyah, type ResolvedClip, type VideoConfig } from "./schemas.js";
 
@@ -8,6 +9,8 @@ export type Slide = {
   durationInFrames: number;
   durationInSeconds: number;
   tafsirPages: string[];
+  /** Phrases mode only: the ayah's phrases with their frames inside this slide. */
+  phrases?: PhraseSpan[];
   /** Slide index where this ayah's tafsir passage begins; ayat of one passage share it. */
   tafsirGroup?: number;
   /** This slide's offset (frames) within its passage's page timeline; absent when the slide stands alone. */
@@ -103,7 +106,9 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
   }
 
   const gap = clip.audioGapSeconds ?? DEFAULT_AYAH_GAP_SECONDS;
-  const ayat = clip.ayat;
+  // Phrases mode draws no tafsir, so its ayat carry none: no pages, reading pauses or passages.
+  const phrasesMode = config.mode === "phrases";
+  const ayat: ResolvedAyah[] = phrasesMode ? clip.ayat.map(({ tafsir: _tafsir, ...ayah }) => ayah) : clip.ayat;
   const passages = passagesOf(ayat, config);
 
   const hold = ayat.map((a) => baseSeconds(a, config));
@@ -157,6 +162,7 @@ export function buildTimeline(config: VideoConfig, clip: ResolvedClip): Timeline
       durationInSeconds,
       tafsirPages: paginateTafsir(ayah.tafsir ?? "", pageBudget),
       backgroundIndex: bgIndex === -1 ? 0 : bgIndex,
+      ...(phrasesMode ? { phrases: phraseSpans(ayah, config, durationInFrames, FPS) } : {}),
     });
     frame += durationInFrames;
   });

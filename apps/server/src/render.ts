@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { bundle } from "@remotion/bundler";
 import { ensureBrowser, makeCancelSignal, renderFrames, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
-import { buildTimeline, renderFileName, type Job, type VideoConfig } from "@autoayah/core";
+import { buildTimeline, renderFileName, type Job, type Timeline, type VideoConfig } from "@autoayah/core";
 import type { Resolver } from "@autoayah/data";
 import type { CompositionProps } from "@autoayah/templates";
-import { audioClips, frameKeys, restFrame } from "@autoayah/templates/frames";
+import { audioClips, frameKeys, settledFrame } from "@autoayah/templates/frames";
 
 const EDGE_FADE_SECONDS = 0.03;
 
@@ -49,6 +49,25 @@ function srtTimestamp(seconds: number) {
   const s = Math.floor((totalMs % 60_000) / 1000);
   const ms = totalMs % 1000;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+/** SRT cues: one per phrase when the slide has phrases, otherwise one per ayah slide. */
+export function srtContent(timeline: Pick<Timeline, "slides" | "fps">): string {
+  const lines: string[] = [];
+  let index = 0;
+  const cue = (startFrame: number, endFrame: number, text: string) =>
+    lines.push(`${++index}`, `${srtTimestamp(startFrame / timeline.fps)} --> ${srtTimestamp(endFrame / timeline.fps)}`, text, "");
+  for (const slide of timeline.slides) {
+    if (slide.phrases?.length) {
+      for (const p of slide.phrases) {
+        cue(slide.startFrame + p.startFrame, slide.startFrame + p.endFrame, p.translation ? `${p.text}\n${p.translation}` : p.text);
+      }
+    } else {
+      const text = slide.ayah.translation ? `${slide.ayah.text}\n${slide.ayah.translation}` : slide.ayah.text;
+      cue(slide.startFrame, slide.startFrame + slide.durationInFrames, text);
+    }
+  }
+  return lines.join("\n");
 }
 
 export type Limits = { maxSeconds?: number };
@@ -102,15 +121,8 @@ export async function renderJob(
   const name = renderFileName(config);
 
   if (config.export === "srt") {
-    const lines: string[] = [];
-    timeline.slides.forEach((slide, i) => {
-      const start = slide.startFrame / timeline.fps;
-      const end = (slide.startFrame + slide.durationInFrames) / timeline.fps;
-      const text = slide.ayah.translation ? `${slide.ayah.text}\n${slide.ayah.translation}` : slide.ayah.text;
-      lines.push(`${i + 1}`, `${srtTimestamp(start)} --> ${srtTimestamp(end)}`, text, "");
-    });
     const file = path.join(opts.outDir, name);
-    writeFileSync(file, lines.join("\n"), "utf8");
+    writeFileSync(file, srtContent(timeline), "utf8");
     opts.onProgress(1);
     return { url: `/out/${name}`, paths: [file] };
   }
@@ -124,7 +136,7 @@ export async function renderJob(
     const ayahSlide = config.pngAyah
       ? timeline.slides.find((s) => `${s.ayah.surah ?? config.surah}:${s.ayah.number}` === config.pngAyah)
       : undefined;
-    const frame = ayahSlide ? restFrame(ayahSlide) : (config.pngFrame ?? 0);
+    const frame = ayahSlide ? settledFrame(props, ayahSlide) : (config.pngFrame ?? 0);
     await renderStill({
       serveUrl,
       composition,

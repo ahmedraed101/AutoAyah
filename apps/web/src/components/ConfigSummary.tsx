@@ -12,12 +12,16 @@ function facts(raw: VideoConfig, catalog: Catalog, t: TFunction, lang: string): 
   const mushaf = isMushafMode(c.mode);
   const bg = c.backgrounds[0];
   const bgType = bg ? { color: t("solidColor"), gradient: t("gradient"), image: t("images"), video: t("videos") }[bg.type] : t("none");
+  const mediaKinds = [...new Set(c.backgrounds.filter((b) => b.type === "image" || b.type === "video").map((b) => b.type))];
+  const bgLabel = c.backgroundChange && mediaKinds.length > 1 ? mediaKinds.map((k) => t(k === "image" ? "images" : "videos")).join(" + ") : bgType;
   const ambience = AMBIENCE_PRESETS.find((a) => a.id === c.audio.ambienceId);
   const always: Fact[] = [
     { key: "mode", text: t(c.mode), title: t("mode") },
     { key: "aspect", text: c.aspectRatio, title: t("aspect") },
     { key: "reciter", text: entryName(catalog.reciters, c.reciter, lang), title: t("reciter") },
-    { key: "tafsir", text: c.tafsir ? entryName(catalog.tafsirs, c.tafsir, lang) : `${t("tafsir")}: ${t("none")}`, title: t("tafsir") },
+    ...(c.mode === "phrases"
+      ? []
+      : [{ key: "tafsir", text: c.tafsir ? entryName(catalog.tafsirs, c.tafsir, lang) : `${t("tafsir")}: ${t("none")}`, title: t("tafsir") }]),
     ...(c.translation
       ? [{ key: "translation", text: entryName(catalog.translations, c.translation, lang), title: t("translation") }]
       : []),
@@ -44,10 +48,12 @@ function facts(raw: VideoConfig, catalog: Catalog, t: TFunction, lang: string): 
           ...(c.style.mushafHd ? [{ key: "hd", text: t("mushafHd") }] : []),
           ...(c.style.mushafCompact ? [{ key: "compact", text: t("mushafCompact") }] : []),
         ]
-      : [{ key: "tajweed", text: c.style.tajweed ? t("tajweedColors") : t("noTajweed") }]),
+      : c.mode === "phrases"
+        ? []
+        : [{ key: "tajweed", text: c.style.tajweed ? t("tajweedColors") : t("noTajweed") }]),
     {
       key: "background",
-      text: `${t("background")}: ${bgType}${c.backgrounds.length > 1 ? ` ×${c.backgrounds.length}` : ""}`,
+      text: `${t("background")}: ${bgLabel}${c.backgrounds.length > 1 ? ` ×${c.backgrounds.length}` : ""}`,
       swatches: bg?.type === "color" && bg.color ? [bg.color] : bg?.type === "gradient" ? bg.gradient : undefined,
     },
     ...(ambience ? [{ key: "ambience", text: `${t("ambience")}: ${lang === "ar" ? ambience.nameAr : ambience.name}` }] : []),

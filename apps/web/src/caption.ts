@@ -69,7 +69,7 @@ export function videoCaption(config: VideoConfig, surahs: Surah[], catalog: Cata
   }
   if (division) range = `${division} (${range})`;
 
-  const tafsir = config.tafsir ? entryName(catalog.tafsirs, config.tafsir, lang) : undefined;
+  const tafsir = config.tafsir && config.mode !== "phrases" ? entryName(catalog.tafsirs, config.tafsir, lang) : undefined;
   const translation = config.translation ? entryName(catalog.translations, config.translation, lang) : undefined;
   const highlight = needsWordTimings(config.mode);
   const reciter = reciterParts(entryName(catalog.reciters, config.reciter, lang), ar);
@@ -142,4 +142,13 @@ export function downloadName(title: string, outputUrl: string) {
 /** Link to a render that the server answers as a download under `name`. */
 export function downloadHref(outputUrl: string, name: string) {
   return `${outputUrl}?download=${encodeURIComponent(name)}`;
+}
+
+/** Download name for a thumbnail: the caption title as a .jpg. */
+export const thumbnailName = (title: string) => downloadName(title, ".jpg");
+
+/** Link to a finished video's full-size frame as a download; `at` picks the second, else the first ayah. */
+export function thumbnailHref(jobId: string, title: string, at?: number) {
+  const seek = typeof at === "number" ? `&at=${at}` : "";
+  return `/api/jobs/${jobId}/thumbnail?download=${encodeURIComponent(thumbnailName(title))}${seek}`;
 }

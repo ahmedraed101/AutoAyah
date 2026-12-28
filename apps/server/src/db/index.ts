@@ -112,6 +112,13 @@ export class Db {
         next_page INTEGER NOT NULL,
         done INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS saved_media (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        item_json TEXT NOT NULL,
+        favourite_at TEXT,
+        used_at TEXT
+      );
       CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status);
       CREATE INDEX IF NOT EXISTS jobs_hash_idx ON jobs(config_hash);
       CREATE INDEX IF NOT EXISTS jobs_created_idx ON jobs(created_at);
@@ -204,6 +211,21 @@ export class Db {
     return this.raw.prepare("SELECT * FROM jobs WHERE config_hash = ?").all(hash) as JobRow[];
   }
 
+  /** Other jobs that list this output file. */
+  jobsOutputtingPath(filePath: string, exceptId: string): JobRow[] {
+    const needle = JSON.stringify(filePath).slice(1, -1);
+    const rows = this.raw
+      .prepare("SELECT * FROM jobs WHERE id <> ? AND output_paths_json IS NOT NULL AND instr(output_paths_json, ?) > 0")
+      .all(exceptId, needle) as JobRow[];
+    return rows.filter((row) => {
+      try {
+        return (JSON.parse(row.output_paths_json!) as unknown[]).includes(filePath);
+      } catch {
+        return false;
+      }
+    });
+  }
+
   updateJob(id: string, patch: Partial<JobRow>) {
     const keys = Object.keys(patch) as (keyof JobRow)[];
     if (!keys.length) return;
@@ -282,6 +304,19 @@ export class Db {
 
   getPreset(id: string): PresetRow | undefined {
     return this.raw.prepare("SELECT * FROM presets WHERE id = ?").get(id) as PresetRow | undefined;
+  }
+
+  /** Runs `fn` in one transaction: nothing it writes is kept if it throws. Calls inside must not open their own. */
+  transaction<T>(fn: () => T): T {
+    this.raw.exec("BEGIN");
+    try {
+      const result = fn();
+      this.raw.exec("COMMIT");
+      return result;
+    } catch (e) {
+      this.raw.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   /** A default is unique: saving one clears the others in the same transaction. */
@@ -376,6 +411,29 @@ export class Db {
 
   clearLibraryMedia() {
     this.raw.prepare("DELETE FROM media_library").run();
+  }
+
+  /** Newest insert first, so callers can sort by their timestamps and keep ties in call order. */
+  listSavedMedia(kind: string): SavedMediaRow[] {
+    return this.raw.prepare("SELECT * FROM saved_media WHERE kind = ? ORDER BY rowid DESC").all(kind) as SavedMediaRow[];
+  }
+
+  getSavedMedia(id: string): SavedMediaRow | undefined {
+    return this.raw.prepare("SELECT * FROM saved_media WHERE id = ?").get(id) as SavedMediaRow | undefined;
+  }
+
+  putSavedMedia(row: SavedMediaRow) {
+    this.raw
+      .prepare(
+        `INSERT INTO saved_media (id,kind,item_json,favourite_at,used_at) VALUES (?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_json=excluded.item_json,
+           favourite_at=excluded.favourite_at, used_at=excluded.used_at`,
+      )
+      .run(row.id, row.kind, row.item_json, row.favourite_at, row.used_at);
+  }
+
+  deleteSavedMedia(id: string) {
+    this.raw.prepare("DELETE FROM saved_media WHERE id = ?").run(id);
   }
 
   getCursor(key: string): CursorRow | undefined {
@@ -540,6 +598,14 @@ export type LibraryMediaRow = {
 };
 
 export type CursorRow = { key: string; next_page: number; done: number };
+
+export type SavedMediaRow = {
+  id: string;
+  kind: string;
+  item_json: string;
+  favourite_at: string | null;
+  used_at: string | null;
+};
 
 export type SeriesRow = { id: string; name: string; config_json: string; created_at: string; updated_at: string };
 export type SeriesItemRow = { series_id: string; unit_key: string; job_id: string; created_at: string };

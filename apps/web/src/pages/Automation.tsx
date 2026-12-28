@@ -21,7 +21,8 @@ import { Field, Segmented } from "../components/controls";
 import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
-import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { FavouritesButton, MediaSections, UploadHint, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { sameMedia } from "../backgroundList";
 import { NeedsDb } from "../components/NeedsDb";
 import { defaultPreset } from "../savedItems";
 import { EditorStoreContext, createEditorStore, useEditor } from "../store";
@@ -186,11 +187,13 @@ function AutomationBody() {
   }, [plan, units, store]);
 
   const pickMedia = (m: MediaResult) => {
-    rememberMedia(m, appConfig?.storageMode);
     if (bgMode === "list") {
-      setList((prev) => (prev.some((item) => item.provider === m.provider && item.id === m.id) ? prev.filter((item) => item.id !== m.id || item.provider !== m.provider) : [...prev, m]));
+      const had = list.some((item) => sameMedia(item, m));
+      if (!had) rememberMedia(m, appConfig?.storageMode);
+      setList((prev) => (had ? prev.filter((item) => !sameMedia(item, m)) : [...prev, m]));
       return;
     }
+    rememberMedia(m, appConfig?.storageMode);
     setSingle(m);
     setBgMode("single");
   };
@@ -382,17 +385,18 @@ function AutomationBody() {
         {bgMode === "single" || bgMode === "list" ? (
           <>
             <div className="btn-row">
-              <label className="btn btn-quiet btn-sm">
+              <label className="btn btn-quiet btn-sm" aria-disabled={library.uploading ? true : undefined}>
                 <Icon name="upload" size={16} />
                 {t("upload")}
                 <input
                   type="file"
                   accept="image/*,video/*"
                   hidden
+                  disabled={!!library.uploading}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
-                    if (file) void library.upload(file).then(pickMedia).catch((err: Error) => setError(err.message));
+                    if (file) void library.uploadAll([file], pickMedia).then((failure) => failure && setError(failure.message));
                   }}
                 />
               </label>
@@ -404,21 +408,24 @@ function AutomationBody() {
                   { value: "video", label: t("videos") },
                 ]}
               />
+              <FavouritesButton library={library} />
             </div>
-            {library.media.length ? (
-              <MediaGrid
-                items={library.media}
-                isSelected={(m) =>
-                  bgMode === "list"
-                    ? list.some((item) => item.provider === m.provider && item.id === m.id)
-                    : single?.provider === m.provider && single.id === m.id
-                }
-                onPick={pickMedia}
-              />
-            ) : null}
-            <button type="button" className="btn btn-quiet btn-sm" disabled={library.searching} onClick={() => void library.loadMore()}>
-              {library.searching ? t("searching") : t("loadMore")}
-            </button>
+            <UploadHint uploading={library.uploading} />
+            <MediaSections
+              library={library}
+              isSelected={(m) => (bgMode === "list" ? list.some((item) => sameMedia(item, m)) : !!single && sameMedia(single, m))}
+              onPick={pickMedia}
+              partOf={(m) => (bgMode === "list" ? list.find((item) => sameMedia(item, m)) : single)?.trim}
+              onPart={(m) => {
+                if (bgMode === "list") setList((prev) => prev.map((item) => (sameMedia(item, m) ? m : item)));
+                else setSingle(m);
+                library.rememberPart(m);
+              }}
+              actionLabel={(_m, on) => (bgMode === "list" ? t(on ? "removeBackground" : "addBackground") : t("useBackground"))}
+              actionDisabled={(_m, on) => bgMode !== "list" && on}
+              isFavourite={library.isFavourite}
+              onFavourite={library.toggleFavourite}
+            />
             {library.mediaNote ? <p className="notice warn">{library.mediaNote}</p> : null}
           </>
         ) : null}

@@ -1,25 +1,27 @@
-import { AbsoluteFill, Audio, Img, Loop, OffthreadVideo, Sequence, Video, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, Video, interpolate, useCurrentFrame } from "remotion";
 import { useEffect, useState, type CSSProperties } from "react";
-import { facingPage, type Slide, type Transition } from "@autoayah/core";
+import { DEFAULT_PHRASE_DIM, facingPage, usedSeconds, type AudioConfig, type BackgroundSegment, type StyleConfig, type Transition } from "@autoayah/core";
 import type { CompositionProps } from "../types";
-import { BackgroundLayer } from "../Background";
-import { AyahTafsirSlide, BasmalaSlide, MushafPageSlide, type SlideProps } from "../slides";
+import { BackgroundLayer, backgroundTone } from "../Background";
+import { AyahTafsirSlide, BasmalaSlide, MushafPageSlide, PhraseSlide, type SlideProps } from "../slides";
 import { ensureArabicFonts } from "../fonts";
-import { audioClips, layoutSpans, pageOf, slideStateAt, type LayoutSpan } from "./frames";
+import {
+  audioClips,
+  backgroundAt,
+  backgroundOpacity,
+  backgroundSpans,
+  isBackgroundSequence,
+  layoutSpans,
+  loopCopies,
+  loopCopyLevel,
+  pageOf,
+  slideStateAt,
+  usedStart,
+  type BackgroundSpan,
+  type LayoutSpan,
+} from "./frames";
 
 export { audioClips, frameKeys, wordIndexAt } from "./frames";
-
-type Span = { backgroundIndex: number; from: number; duration: number };
-
-function backgroundSpans(slides: Slide[]): Span[] {
-  const spans: Span[] = [];
-  for (const s of slides) {
-    const last = spans[spans.length - 1];
-    if (last && last.backgroundIndex === s.backgroundIndex) last.duration += s.durationInFrames;
-    else spans.push({ backgroundIndex: s.backgroundIndex, from: s.startFrame, duration: s.durationInFrames });
-  }
-  return spans;
-}
 
 export const AutoAyahComposition: React.FC<CompositionProps> = (props) =>
   props.frameMap?.length ? <MappedFrames {...props} frameMap={props.frameMap} /> : <Scene {...props} />;
@@ -52,7 +54,9 @@ const Scene: React.FC<CompositionProps & { muted?: boolean }> = ({
     void ensureArabicFonts().then(() => setFontsReady(true));
   }, []);
 
-  const { slides, width, height, fps, totalFrames } = timeline;
+  const { width, height, fps, totalFrames } = timeline;
+  const spans = backgroundSpans({ timeline, config });
+  const sequence = isBackgroundSequence(config);
   const style = config.style;
   const audio = config.audio;
   const asset = (u: string) => (u.startsWith("/") ? `${assetBaseUrl}${u}` : u);
@@ -71,35 +75,27 @@ const Scene: React.FC<CompositionProps & { muted?: boolean }> = ({
 
   return (
     <AbsoluteFill style={{ background: style.theme === "dark" ? "#0b0f0c" : style.backgroundColor, width, height, direction: "ltr" }}>
-      {backgroundSpans(slides).map((span) => {
-        const bg = config.backgrounds[span.backgroundIndex];
-        const media = bg?.media?.url ? asset(bg.media.url) : undefined;
-        const videoVolume = (f: number) => (audio.backgroundVideoSound ? audio.backgroundVideoVolume * masterVolAt(span.from + f) : 0);
-        const videoStyle = { width: "100%", height: "100%", objectFit: "cover" as const };
-        const loopFrames = bg?.media?.duration ? Math.max(1, Math.floor(bg.media.duration * fps)) : 0;
-        return (
-          <Sequence key={`bg-${span.from}`} from={span.from} durationInFrames={span.duration}>
-            <BackgroundLayer
-              segment={bg}
-              style={style}
-              width={width}
-              height={height}
-              imageElement={bg?.type === "image" && media ? <Img src={media} style={videoStyle} /> : undefined}
-              videoElement={
-                bg?.type === "video" && media ? (
-                  loopFrames ? (
-                    <Loop durationInFrames={loopFrames}>
-                      <OffthreadVideo src={media} muted={!audio.backgroundVideoSound} volume={videoVolume} style={videoStyle} />
-                    </Loop>
-                  ) : (
-                    <Video src={media} loop muted={!audio.backgroundVideoSound} volume={videoVolume} style={videoStyle} />
-                  )
-                ) : undefined
-              }
-            />
-          </Sequence>
-        );
-      })}
+      {spans.map((span) => (
+        <Sequence
+          key={`bg-${span.from}`}
+          from={span.from}
+          durationInFrames={span.duration + span.tail}
+          premountFor={sequence ? fps : undefined}
+        >
+          <SpanBackground
+            span={span}
+            background={config.backgrounds[span.backgroundIndex]}
+            style={style}
+            audio={audio}
+            width={width}
+            height={height}
+            fps={fps}
+            dim={style.mediaDim ?? (config.mode === "phrases" ? DEFAULT_PHRASE_DIM : 0)}
+            masterVolAt={masterVolAt}
+            asset={asset}
+          />
+        </Sequence>
+      ))}
 
       {layoutSpans({ timeline, config, mushafPages: mushafPages?.map(withAssetUrl(asset)) }).map((layout) => (
         <Sequence key={`slides-${layout.span.from}`} from={layout.span.from} durationInFrames={layout.span.duration}>
@@ -115,6 +111,7 @@ const Scene: React.FC<CompositionProps & { muted?: boolean }> = ({
             height={height}
             fps={fps}
             backgrounds={config.backgrounds}
+            spans={spans}
             surah={config.surah}
           />
         </Sequence>
@@ -149,20 +146,94 @@ const withAssetUrl =
   <P extends NonNullable<CompositionProps["mushafPages"]>[number]>(p: P): P =>
     p.image ? { ...p, image: { ...p.image, url: asset(p.image.url) } } : p;
 
+/** One background stretch: its media, dimmed, faded in and out, with a video's volume following the same fades. */
+function SpanBackground({
+  span,
+  background,
+  style,
+  audio,
+  width,
+  height,
+  fps,
+  dim,
+  masterVolAt,
+  asset,
+}: {
+  span: BackgroundSpan;
+  background: BackgroundSegment | undefined;
+  style: StyleConfig;
+  audio: AudioConfig;
+  width: number;
+  height: number;
+  fps: number;
+  dim: number;
+  masterVolAt: (frame: number) => number;
+  asset: (u: string) => string;
+}) {
+  const frame = useCurrentFrame();
+  const at = span.from + frame;
+  const media = background?.media?.url ? asset(background.media.url) : undefined;
+  const videoStyle = { width: "100%", height: "100%", objectFit: "cover" as const };
+  const used = usedSeconds(background?.media);
+  const loopFrames = used ? Math.max(1, Math.floor(used * fps)) : 0;
+  const isMedia = background?.type === "image" || background?.type === "video";
+  const fadeOut = span.tail ? Math.min(1, Math.max(0, (span.duration + span.tail - frame) / span.tail)) : 1;
+  const volume = audio.backgroundVideoSound ? audio.backgroundVideoVolume * masterVolAt(at) * backgroundOpacity(span, at) * fadeOut : 0;
+  const copies = loopFrames ? loopCopies(span.duration + span.tail, loopFrames, fps) : [];
+  const levels = copies.map((_, k) => loopCopyLevel(copies, k, frame));
+  const startFrame = Math.round(usedStart(background?.media) * fps);
+  return (
+    <AbsoluteFill style={{ opacity: backgroundOpacity(span, at) }}>
+      <BackgroundLayer
+        segment={background}
+        style={style}
+        width={width}
+        height={height}
+        imageElement={background?.type === "image" && media ? <Img src={media} style={videoStyle} /> : undefined}
+        videoElement={
+          background?.type === "video" && media ? (
+            loopFrames ? (
+              // Each copy blends in over the one below it, which keeps its full level, so the brightness does not dip.
+              copies.map((copy, k) => (
+                <Sequence key={copy.from} from={copy.from} durationInFrames={copy.duration} premountFor={fps}>
+                  <AbsoluteFill style={{ opacity: levels[k] }}>
+                    <OffthreadVideo
+                      src={media}
+                      trimBefore={startFrame}
+                      muted={!audio.backgroundVideoSound}
+                      volume={volume * levels[k]! * (1 - (levels[k + 1] ?? 0))}
+                      style={videoStyle}
+                    />
+                  </AbsoluteFill>
+                </Sequence>
+              ))
+            ) : (
+              <Video src={media} loop muted={!audio.backgroundVideoSound} volume={volume} style={videoStyle} />
+            )
+          ) : undefined
+        }
+      />
+      {isMedia && dim > 0 ? <AbsoluteFill style={{ background: `rgba(0,0,0,${dim})` }} /> : null}
+    </AbsoluteFill>
+  );
+}
+
 type SpanProps = Omit<SlideProps, "slide" | "overMedia" | "mushafPage" | "facingPage"> & {
   layout: LayoutSpan;
   surahNames?: Record<string, string>;
   fps: number;
   backgrounds: CompositionProps["config"]["backgrounds"];
+  spans: BackgroundSpan[];
 };
 
 const FOLLOW_PAN_SECONDS = 0.6;
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
-function SpanSlides({ layout, backgrounds, basmala, surahNames, fps, ...rest }: SpanProps) {
-  const state = slideStateAt(layout, layout.span.from + useCurrentFrame(), fps);
+function SpanSlides({ layout, backgrounds, spans, basmala, surahNames, fps, ...rest }: SpanProps) {
+  const frame = layout.span.from + useCurrentFrame();
+  const state = slideStateAt(layout, frame, fps);
   const { ayah } = state.slide;
-  const bg = backgrounds[state.slide.backgroundIndex];
+  const bg = backgrounds[backgroundAt(spans, frame)?.backgroundIndex ?? state.slide.backgroundIndex];
   const surah = ayah.surah ?? rest.surah;
   const pos = layout.span.slides.findIndex((s) => s.index === state.index);
   const prev = pos > 0 ? layout.span.slides[pos - 1] : undefined;
@@ -186,6 +257,18 @@ function SpanSlides({ layout, backgrounds, basmala, surahNames, fps, ...rest }: 
     followMix,
   };
   const mode = layout.mode;
+  if (mode === "phrases") {
+    return (
+      <AbsoluteFill>
+        <PhraseSlide
+          {...props}
+          phraseIndex={state.phraseIndex}
+          overBackground={backgroundTone(bg, rest.style)}
+          textStyle={transitionStyle(layout.transition, state, rest.width, rest.height)}
+        />
+      </AbsoluteFill>
+    );
+  }
   // Every ayah view shows the tafsir card when a tafsir is selected.
   const body = state.slide.ayah.basmalaIntro ? (
     <BasmalaSlide {...props} />

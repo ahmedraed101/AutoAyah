@@ -1,3 +1,4 @@
+import { opensWithQuarterMark } from "./ranges.js";
 import type { VideoConfig } from "./schemas.js";
 
 /** Stable JSON stringify for hashing configs. */
@@ -13,7 +14,13 @@ export function stableStringify(value: unknown): string {
 export function hashConfig(config: VideoConfig): string {
   // `range` is only a label, and a null `toSurah` is the single-surah default; neither changes the video.
   const { range: _range, toSurah, ...rest } = config;
-  const s = stableStringify(toSurah == null ? rest : { ...rest, toSurah });
+  // Video backgrounds rendered before they blended their repeats; `repeat` keeps those renders from being reused.
+  const repeat = config.backgrounds?.some((b) => b.type === "video") ? { repeat: "blend" } : {};
+  // Phrases mode never shows tafsir, so a stored tafsir does not change the video.
+  const tafsir = config.mode === "phrases" ? { tafsir: null } : {};
+  // Word-highlight renders of quarter-marked ayat were one word off before the timings were fixed.
+  const words = config.mode === "wordHighlight" && opensWithQuarterMark(config) ? { words: "marked" } : {};
+  const s = stableStringify({ ...rest, ...repeat, ...tafsir, ...words, ...(toSurah == null ? {} : { toSurah }) });
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {

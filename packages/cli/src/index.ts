@@ -92,7 +92,7 @@ async function main() {
   console.log(`AutoAyah CLI
   autoayah doctor
   autoayah library list
-  autoayah render 25:7-10 [--mode ayahTafsir] [--aspect 9:16] [--reciter ID] [--tafsir ar.muyassar]
+  autoayah render 25:7-10 [--mode ayahTafsir|phrases] [--aspect 9:16] [--reciter ID] [--tafsir ar.muyassar]
                          [--translation en.sahih] [--basmala none|written|recited|soundOnly] [--export mp4|webm|png|srt|batch]
 
 AUTOAYAH_URL=${base}

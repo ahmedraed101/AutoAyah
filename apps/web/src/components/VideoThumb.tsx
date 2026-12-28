@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { Job } from "@autoayah/core";
 import { downloadHref, downloadName, useCaption } from "../caption";
 import { Icon } from "./Icon";
+import { ThumbnailDownload } from "./ThumbnailDownload";
 
 /** First-frame JPEG from the server, cached per finished render. */
 export function thumbUrl(job: Job) {
@@ -73,6 +74,7 @@ export function VideoSheet({ job, onClose }: { job: Job; onClose: () => void }) 
               <Icon name="download" size={18} />
               {t("download")}
             </a>
+            <ThumbnailDownload job={job} label />
           </div>
         ) : null}
       </div>

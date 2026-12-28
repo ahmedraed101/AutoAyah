@@ -23,27 +23,30 @@ export function outputFiles(dir: string): express.RequestHandler {
 }
 
 const SOURCE_FILE = /\.(mp4|webm|png)$/i;
+const VIDEO_FILE = /\.(mp4|webm)$/i;
 const MAX_THUMB_RUNS = 2;
+const MAX_THUMB_AT = 6 * 60 * 60;
 
 export type ThumbDeps = {
   getJob: (id: string) => Job | null;
   thumbsDir: string;
   makeJpeg: (file: string) => Promise<Buffer>;
+  fullJpeg: (job: Job, file: string, at?: number) => Promise<Buffer>;
 };
 
 /** First frame of a finished render as a small JPEG, cached on disk per job and source file version. */
-export function thumbRoute({ getJob, thumbsDir, makeJpeg }: ThumbDeps): express.Router {
+export function thumbRoute({ getJob, thumbsDir, makeJpeg, fullJpeg }: ThumbDeps): express.Router {
   const router = express.Router();
   const pending = new Map<string, Promise<void>>();
   const waiting: Array<() => void> = [];
   let running = 0;
 
   // A finished run hands its slot straight to the next waiter, so the count never exceeds the limit.
-  const limited = async (work: () => Promise<void>): Promise<void> => {
+  const limited = async <T>(work: () => Promise<T>): Promise<T> => {
     if (running >= MAX_THUMB_RUNS) await new Promise<void>((resolve) => waiting.push(resolve));
     else running++;
     try {
-      await work();
+      return await work();
     } finally {
       const next = waiting.shift();
       if (next) next();
@@ -78,6 +81,28 @@ export function thumbRoute({ getJob, thumbsDir, makeJpeg }: ThumbDeps): express.
       res.sendFile(path.resolve(file));
     } catch (e) {
       console.error("thumb", job.id, e);
+      res.status(500).json({ error: errorMessage(e) });
+    }
+  });
+
+  // The full-size frame at `?at=` seconds (default: the first ayah), saved as a download when `?download=` is given.
+  router.get("/api/jobs/:id/thumbnail", async (req, res) => {
+    const job = getJob(req.params.id);
+    const source = job?.status === "done" ? job.outputPaths?.find((p) => VIDEO_FILE.test(p) && existsSync(p)) : undefined;
+    if (!job || !source) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    const asked = typeof req.query.at === "string" && req.query.at.trim() ? Number(req.query.at) : NaN;
+    const at = Number.isFinite(asked) && asked >= 0 && asked <= MAX_THUMB_AT ? asked : undefined;
+    try {
+      const image = await limited(() => fullJpeg(job, source, at));
+      const name = downloadName(req.query.download);
+      if (name) res.attachment(name);
+      res.set({ "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
+      res.send(image);
+    } catch (e) {
+      console.error("thumbnail", job.id, e);
       res.status(500).json({ error: errorMessage(e) });
     }
   });

@@ -26,7 +26,7 @@ export function projectName(config: VideoConfig): string {
     config.reciter,
     config.mode,
     config.aspectRatio.replace(":", "x"),
-    config.tafsir ?? "notafsir",
+    config.mode === "phrases" ? "notafsir" : (config.tafsir ?? "notafsir"),
     config.translation,
     config.timing.mode === "reading" ? `reading-${config.timing.readingSpeed}` : "continuous",
     config.style.theme,

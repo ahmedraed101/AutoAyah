@@ -30,6 +30,7 @@ async function json<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export type MediaResult = MediaRef & { type: "image" | "video"; checked?: boolean };
+export type SavedMedia = MediaResult & { favourite: boolean };
 export type PreviewResult = CompositionProps & { warnings: string[] };
 
 export type LibraryType = "recitation" | "mushaf" | "tafsir" | "translation" | "text" | "backgrounds" | "imports" | "app";
@@ -62,6 +63,12 @@ export type DownloadTask = DownloadRequest & {
   total: number;
   failed: number;
   error?: string;
+};
+
+/** The media as the server stores it: without the keys that belong to the request or the library. */
+const bareMedia = (m: MediaResult) => {
+  const { type: _type, checked: _checked, favourite: _favourite, ...rest } = m as MediaResult & { favourite?: boolean };
+  return rest;
 };
 
 export const api = {
@@ -114,7 +121,7 @@ export const api = {
     fd.append("file", file);
     return json<{ key: string }>("/api/library/import", { method: "POST", body: fd });
   },
-  searchMedia: (body: { query: string; kind: "image" | "video"; page?: number; keys?: Record<string, string | undefined> }) =>
+  searchMedia: (body: { query: string; kind: "image" | "video"; page?: number; portrait?: boolean; keys?: Record<string, string | undefined> }) =>
     json<{ results: MediaResult[]; unchecked: number; page: number; hasMore: boolean; detector: { ready: boolean; error: string | null } }>("/api/media/search", {
       method: "POST",
       body: JSON.stringify(body),
@@ -128,6 +135,14 @@ export const api = {
     }),
   keepMedia: (body: { type: "image" | "video"; media: MediaResult }) =>
     json<{ url: string }>("/api/media/keep", { method: "POST", body: JSON.stringify({ type: body.type, media: { ...body.media, checked: undefined } }) }),
+  savedMedia: (kind: "image" | "video") => json<{ favourites: SavedMedia[]; recent: SavedMedia[] }>(`/api/media/saved?kind=${kind}`),
+  markMediaUsed: (body: { type: "image" | "video"; media: MediaResult }) =>
+    json<{ ok: boolean }>("/api/media/used", { method: "POST", body: JSON.stringify({ type: body.type, media: bareMedia(body.media) }) }),
+  favouriteMedia: (body: { type: "image" | "video"; media: MediaResult; on: boolean }) =>
+    json<{ ok: boolean }>("/api/media/favourite", {
+      method: "POST",
+      body: JSON.stringify({ type: body.type, media: bareMedia(body.media), on: body.on }),
+    }),
   uploadMedia: (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

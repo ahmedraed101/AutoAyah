@@ -190,15 +190,9 @@ export class RenderQueue {
   }
 
   private deleteFiles(row: JobRow) {
-    // Output names come from the config, so a newer job for the same video may own the same file.
-    const shared = new Set(
-      this.db
-        .jobsByHash(row.config_hash)
-        .filter((j) => j.id !== row.id)
-        .flatMap(outputPaths),
-    );
+    // Another job that lists the same file keeps it; removing the last one deletes it.
     for (const p of outputPaths(row)) {
-      if (shared.has(p)) continue;
+      if (this.db.jobsOutputtingPath(p, row.id).length) continue;
       try {
         rmSync(p, { force: true });
       } catch {

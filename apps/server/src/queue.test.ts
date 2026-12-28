@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -256,5 +256,30 @@ describe("RenderQueue lanes", () => {
     await settle();
     expect(seen[0]).toBe("s1");
     expect(started[0]).toBe("m1");
+  });
+});
+
+describe("RenderQueue removing finished jobs", () => {
+  it("keeps a shared output file until the last job listing it is removed", () => {
+    const db = makeDb();
+    const dir = path.join(tmpdir(), `aa-queue-files-${randomUUID()}`);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "video.mp4");
+    writeFileSync(file, "video");
+    const finished = (id: string, hash: string) => ({
+      ...jobRow(id),
+      config_hash: hash,
+      status: "done",
+      output_paths_json: JSON.stringify([file]),
+    });
+    db.insertJob(finished("f1", "hash-one"));
+    db.insertJob(finished("f2", "hash-two"));
+    const { queue } = fastQueue(db, 1);
+
+    queue.remove("f1");
+    expect(existsSync(file)).toBe(true);
+    queue.remove("f2");
+    expect(existsSync(file)).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

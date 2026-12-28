@@ -6,14 +6,15 @@ export function presetSettings(config: VideoConfig, reciterChosen = true): Prese
     ...config,
     reciter: reciterChosen ? config.reciter : null,
     timing: { ...config.timing, ayahOverrides: {} },
-    backgrounds: config.backgrounds.slice(0, 1),
+    backgrounds: config.backgroundChange ? config.backgrounds : config.backgrounds.slice(0, 1),
   });
 }
 
 /** Puts a preset on a video, keeping the video's ayat and their holds. */
 export function withPreset(config: VideoConfig, settings: PresetSettings): VideoConfig {
+  const { backgroundChange: _previous, ...rest } = config;
   return {
-    ...config,
+    ...rest,
     ...settings,
     reciter: settings.reciter ?? config.reciter,
     timing: { ...settings.timing, ayahOverrides: config.timing.ayahOverrides },

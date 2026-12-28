@@ -200,6 +200,7 @@ export class SeriesService {
     };
     const picked = unitsToQueue(units, select, statusOf, Boolean(opts.regenerate));
     const pool = await this.backgroundPool(series);
+    const { backgroundChange, ...template } = series.template;
     const indexOf = new Map(units.map((unit, index) => [unit.key, index]));
     let queued = 0;
     let unchanged = 0;
@@ -211,12 +212,13 @@ export class SeriesService {
         const pick = pool ? (series.backgrounds.mode === "random" ? stableIndex(id, unit.key, pool.length) : slot) : 0;
         const backgrounds = pool ? [pool[pick]!] : series.template.backgrounds;
         const config = VideoConfigSchema.parse({
-          ...series.template,
+          ...template,
           ...unit.range,
           export: series.template.export === "webm" ? "webm" : "mp4",
           pngFrame: undefined,
           pngAyah: undefined,
           backgrounds,
+          ...(!pool && backgroundChange ? { backgroundChange } : {}),
         });
         const previous = linkByKey.get(unit.key)?.job_id;
         const job = this.createJob(config, { seriesId: id, unitKey: unit.key });

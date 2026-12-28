@@ -1,5 +1,7 @@
 import Dexie, { type Table } from "dexie";
 import { PresetSchema, ProjectSchema, TitleSchema, projectName, type Preset, type PresetSettings, type Project, type VideoConfig } from "@autoayah/core";
+import type { MediaResult } from "./api";
+import { favouriteRow, overflowIds, savedId, savedView, usedRow, type SavedRow, type SavedView } from "./savedMedia";
 
 export type BrowserKeys = {
   pexels?: string;
@@ -14,6 +16,7 @@ class AutoAyahDB extends Dexie {
   projects!: Table<Project, string>;
   presets!: Table<Preset, string>;
   keys!: Table<{ id: string } & BrowserKeys, string>;
+  savedMedia!: Table<SavedRow, string>;
 
   constructor() {
     super("autoayah");
@@ -23,6 +26,9 @@ class AutoAyahDB extends Dexie {
     });
     this.version(2).stores({
       presets: "id, createdAt",
+    });
+    this.version(3).stores({
+      savedMedia: "id, kind",
     });
   }
 }
@@ -97,6 +103,23 @@ export const browserStore = {
   },
   async setKeys(keys: BrowserKeys) {
     await db.keys.put({ id: "default", ...keys });
+  },
+  async listSavedMedia(kind: "image" | "video"): Promise<SavedView> {
+    return savedView(await db.savedMedia.where("kind").equals(kind).toArray(), kind);
+  },
+  async markMediaUsed(m: MediaResult) {
+    await db.transaction("rw", db.savedMedia, async () => {
+      const existing = await db.savedMedia.get(savedId(m));
+      await db.savedMedia.put(usedRow(existing, m, Date.now()));
+      await db.savedMedia.bulkDelete(overflowIds(await db.savedMedia.where("kind").equals(m.type).toArray()));
+    });
+  },
+  async favouriteMedia(m: MediaResult, on: boolean) {
+    await db.transaction("rw", db.savedMedia, async () => {
+      const row = favouriteRow(await db.savedMedia.get(savedId(m)), m, on, Date.now());
+      if (row) await db.savedMedia.put(row);
+      else await db.savedMedia.delete(savedId(m));
+    });
   },
   exportProject(project: Project) {
     return JSON.stringify(project, null, 2);

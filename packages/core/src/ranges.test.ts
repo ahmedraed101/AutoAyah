@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { VideoConfigSchema } from "./schemas.js";
 import { projectName } from "./naming.js";
-import { SURAH_AYAH_COUNTS, clipAyahCount, clipSegments, divisionRange, divisionsFromStarts, holdOverride, surahRange } from "./ranges.js";
+import { SURAH_AYAH_COUNTS, ayahCount, clipAyahCount, clipSegments, divisionRange, divisionsFromStarts, holdOverride, opensWithQuarterMark, surahRange } from "./ranges.js";
 
 const base = { reciter: "qdc-7", tafsir: "ar.muyassar", mode: "ayah" as const };
 
@@ -50,5 +50,25 @@ describe("holdOverride", () => {
     expect(holdOverride(t, 1, 3, 1)).toBe(2);
     expect(holdOverride(t, 2, 3, 1)).toBeUndefined();
     expect(holdOverride(t, 2, 5, 1)).toBe(4);
+  });
+});
+
+describe("opensWithQuarterMark", () => {
+  it("counts 199 ayat that open with the quarter mark", () => {
+    const ayat = Array.from({ length: 114 }, (_, i) => i + 1).reduce(
+      (n, s) => n + Array.from({ length: ayahCount(s) }, (_, i) => i + 1).filter((a) => opensWithQuarterMark({ surah: s, from: a, to: a })).length,
+      0,
+    );
+    expect(ayat).toBe(199);
+  });
+
+  it("is true for a clip that includes a marked ayah, and false for one without", () => {
+    expect(opensWithQuarterMark({ surah: 2, from: 26, to: 26 })).toBe(true);
+    expect(opensWithQuarterMark({ surah: 1, from: 1, to: 7 })).toBe(false);
+    expect(opensWithQuarterMark({ surah: 2, from: 1, to: 25 })).toBe(false);
+  });
+
+  it("looks at every surah of a clip that spans surahs", () => {
+    expect(opensWithQuarterMark({ surah: 1, from: 1, toSurah: 2, to: 26 })).toBe(true);
   });
 });
