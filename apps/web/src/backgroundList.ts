@@ -117,9 +117,9 @@ export function removeBackground(config: VideoConfig, index: number): Partial<Vi
   return { backgrounds: config.backgrounds.filter((_, i) => i !== index) };
 }
 
-/** Puts a background back at an index (clamped to the list). Without several mode a second one is not added. */
+/** Puts a background back at an index (clamped to the list). Without several mode it takes the place of the one there. */
 export function insertBackground(config: VideoConfig, index: number, segment: BackgroundSegment): Partial<VideoConfig> {
-  if (!config.backgroundChange && config.backgrounds.length) return {};
+  if (!config.backgroundChange) return { backgrounds: [withoutPlay(segment)] };
   const list = [...config.backgrounds];
   list.splice(Math.max(0, Math.min(index, list.length)), 0, segment);
   return { backgrounds: list };

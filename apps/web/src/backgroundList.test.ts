@@ -396,8 +396,9 @@ describe("insertBackground", () => {
     expect(insertBackground(list, -3, b).backgrounds).toEqual([b, a]);
   });
 
-  it("adds nothing when one background is already there and several mode is off", () => {
-    expect(insertBackground(config({ backgrounds: [a] }), 0, b)).toEqual({});
+  it("takes the place of the one picked since, without a timing, when several mode is off", () => {
+    const timed: BackgroundSegment = { ...b, play: { kind: "end" } };
+    expect(insertBackground(config({ backgrounds: [a] }), 0, timed)).toEqual({ backgrounds: [b] });
   });
 
   it("fills an empty list in single mode", () => {
