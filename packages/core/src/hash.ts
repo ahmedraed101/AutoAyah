@@ -13,7 +13,9 @@ export function stableStringify(value: unknown): string {
 export function hashConfig(config: VideoConfig): string {
   // `range` is only a label, and a null `toSurah` is the single-surah default; neither changes the video.
   const { range: _range, toSurah, ...rest } = config;
-  const s = stableStringify(toSurah == null ? rest : { ...rest, toSurah });
+  // Video backgrounds rendered before they blended their repeats; `repeat` keeps those renders from being reused.
+  const repeat = config.backgrounds?.some((b) => b.type === "video") ? { repeat: "blend" } : {};
+  const s = stableStringify({ ...rest, ...repeat, ...(toSurah == null ? {} : { toSurah }) });
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < s.length; i++) {

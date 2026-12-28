@@ -1,4 +1,4 @@
-import type { BackgroundSegment, MediaRef, VideoConfig } from "@autoayah/core";
+import { usedSeconds, type BackgroundPlay, type BackgroundSegment, type MediaRef, type MediaTrim, type VideoConfig } from "@autoayah/core";
 import type { MediaResult } from "./api";
 
 /** A photo and a video can share a provider id, so the type is part of an item's identity. */
@@ -6,7 +6,7 @@ export type MediaIdentity = { type: string; provider: string; id: string };
 
 /** The fields a video config stores for a chosen background. */
 export function mediaRefFrom(m: MediaResult): MediaRef {
-  return {
+  const ref: MediaRef = {
     provider: m.provider,
     id: m.id,
     url: m.url,
@@ -17,6 +17,8 @@ export function mediaRefFrom(m: MediaResult): MediaRef {
     downloadLocation: m.downloadLocation,
     duration: m.duration,
   };
+  if (m.trim) ref.trim = m.trim;
+  return ref;
 }
 
 export const segmentIdentity = (b: BackgroundSegment): MediaIdentity | undefined =>
@@ -26,6 +28,8 @@ export const sameMedia = (a?: MediaIdentity, b?: MediaIdentity) => !!a && !!b &&
 
 /** Whether a background list already holds this item. */
 export const isInList = (list: BackgroundSegment[], m: MediaIdentity) => list.some((b) => sameMedia(segmentIdentity(b), m));
+
+export const sameTrim = (a?: MediaTrim, b?: MediaTrim) => a === b || (!!a && !!b && a.start === b.start && a.end === b.end);
 
 export const isMediaBackground = (b: BackgroundSegment) => b.type === "image" || b.type === "video";
 
@@ -95,11 +99,102 @@ export function rowKeys(list: BackgroundSegment[]): string[] {
   });
 }
 
+/** Sets or removes (undefined) the part of the video used by one background. */
+export function setTrim(config: VideoConfig, index: number, trim: MediaTrim | undefined, duration?: number): Partial<VideoConfig> {
+  return {
+    backgrounds: config.backgrounds.map((b, i) => {
+      if (i !== index || !b.media) return b;
+      const media = { ...b.media };
+      if (duration && !media.duration) media.duration = duration;
+      if (trim) media.trim = trim;
+      else delete media.trim;
+      return { ...b, media };
+    }),
+  };
+}
+
 export function removeBackground(config: VideoConfig, index: number): Partial<VideoConfig> {
   return { backgrounds: config.backgrounds.filter((_, i) => i !== index) };
 }
 
 export function setSeveral(config: VideoConfig, on: boolean): Partial<VideoConfig> {
   if (on) return { backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: config.backgrounds.filter(isMediaBackground) };
-  return { backgroundChange: undefined, backgrounds: config.backgrounds.slice(0, 1) };
+  return { backgroundChange: undefined, backgrounds: config.backgrounds.slice(0, 1).map(withoutPlay) };
+}
+
+const withoutPlay = (b: BackgroundSegment): BackgroundSegment => {
+  const next = { ...b };
+  delete next.play;
+  return next;
+};
+
+/** Sets when one background plays; undefined puts it back in turn. */
+export function setPlay(config: VideoConfig, index: number, play: BackgroundPlay | undefined): Partial<VideoConfig> {
+  return {
+    backgrounds: config.backgrounds.map((b, i) => {
+      if (i !== index) return b;
+      const next = { ...b };
+      if (play) next.play = play;
+      else delete next.play;
+      return next;
+    }),
+  };
+}
+
+/** A clip asked to play whole whose first showing ends before it does. */
+export function isCutShort(b: BackgroundSegment, times: { start: number; end: number }[]): boolean {
+  const length = usedSeconds(b.media);
+  const first = times[0];
+  return b.play?.kind === "end" && b.type === "video" && !!length && !!first && first.end - first.start < length - 1;
+}
+
+/** When a background is on screen, in seconds: its spans, with neighbouring stretches merged. */
+export function playTimes(spans: { backgroundIndex: number; from: number; duration: number }[], index: number, fps: number): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (const s of spans) {
+    if (s.backgroundIndex !== index || s.duration <= 0) continue;
+    const start = s.from / fps;
+    const end = (s.from + s.duration) / fps;
+    const last = out[out.length - 1];
+    if (last && start <= last.end + 1e-6) last.end = Math.max(last.end, end);
+    else out.push({ start, end });
+  }
+  return out;
+}
+
+const tenths = (n: number) => Math.round(n * 10) / 10;
+
+/** Keeps a part inside the clip, in tenths of a second, and at least one second long. */
+export function clampTrim(trim: MediaTrim, duration: number): MediaTrim {
+  const end = Math.min(Math.max(duration, 1), Math.max(1, tenths(trim.end)));
+  const start = Math.max(0, Math.min(tenths(trim.start), end - 1));
+  return { start, end };
+}
+
+/** A part that covers the whole clip is no part: undefined. */
+export function trimOrWhole(trim: MediaTrim | undefined, duration: number): MediaTrim | undefined {
+  if (!trim) return undefined;
+  const t = clampTrim(trim, duration);
+  return t.start <= 0.05 && t.end >= duration - 0.05 ? undefined : t;
+}
+
+/** The first n seconds of a clip, or undefined when that is the whole clip. */
+export const firstSeconds = (n: number, duration: number): MediaTrim | undefined => trimOrWhole({ start: 0, end: n }, duration);
+
+/** The ends of a part, with tenths where they are not whole seconds: "0:06.5–0:09". */
+export function trimText(trim: MediaTrim, lang: string): string {
+  const end = (sec: number) => {
+    const n = Math.round(sec * 10);
+    const tenth = n % 10;
+    const clock = clockText(Math.floor(n / 10), lang);
+    return tenth ? `${clock}${lang === "ar" ? "٫" : "."}${lang === "ar" ? tenth.toLocaleString("ar-EG") : tenth}` : clock;
+  };
+  return `${end(trim.start)}–${end(trim.end)}`;
+}
+
+/** A clock time such as 1:05, with Arabic digits for ar. */
+export function clockText(sec: number, lang: string): string {
+  const s = Math.round(sec);
+  const d = (n: number, pad: number) => (lang === "ar" ? n.toLocaleString("ar-EG", { minimumIntegerDigits: pad, useGrouping: false }) : String(n).padStart(pad, "0"));
+  return `${d(Math.floor(s / 60), 1)}:${d(s % 60, 2)}`;
 }

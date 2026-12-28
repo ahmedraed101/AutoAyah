@@ -139,7 +139,7 @@ export function useDragSort(
     if (!e.isPrimary || session.current) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const target = e.target as Element;
-    if (target.closest(".bg-icon, .bg-move")) return;
+    if (target.closest(".bg-icon, .bg-move, .bg-play, .bg-part")) return;
     if (e.pointerType !== "mouse" && !target.closest(".bg-grip")) return;
     const s: Session = {
       pointerId: e.pointerId,

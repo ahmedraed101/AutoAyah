@@ -57,6 +57,35 @@ describe("presetSettings", () => {
   });
 });
 
+describe("background play", () => {
+  const playing = VideoConfigSchema.parse({
+    surah: 2,
+    from: 1,
+    to: 5,
+    reciter: "Alafasy_128kbps",
+    backgroundChange: { by: "seconds", seconds: 8 },
+    backgrounds: [
+      { type: "color", fromAyah: 1, toAyah: 3, color: "#000000", play: { kind: "seconds", seconds: 5 } },
+      { type: "color", fromAyah: 4, toAyah: 5, color: "#ffffff", play: { kind: "ayah", from: "2:2", to: "2:3" } },
+    ],
+  });
+
+  it("keeps play on saved backgrounds", () => {
+    expect(presetSettings(playing).backgrounds.map((b) => b.play)).toEqual([
+      { kind: "seconds", seconds: 5 },
+      { kind: "ayah", from: "2:2", to: "2:3" },
+    ]);
+  });
+
+  it("keeps play when a preset is applied to another video", () => {
+    const applied = withPreset(target, presetSettings(playing));
+    expect(applied.backgrounds.map((b) => b.play)).toEqual([
+      { kind: "seconds", seconds: 5 },
+      { kind: "ayah", from: "2:2", to: "2:3" },
+    ]);
+  });
+});
+
 describe("withPreset", () => {
   const settings = presetSettings(source);
 

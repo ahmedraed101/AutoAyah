@@ -127,6 +127,39 @@ export function openApiSpec(publicUrl: string) {
           responses: { "200": { description: "{ url } — local /media/backgrounds/… URL" } },
         },
       },
+      "/api/media/saved": {
+        get: {
+          summary: "Favourite and recently used backgrounds of one kind (self-hosted; empty in hosted mode)",
+          parameters: [{ name: "kind", in: "query", schema: { type: "string", enum: ["image", "video"] } }],
+          responses: { "200": { description: "{ favourites, recent } — SavedItem lists" } },
+        },
+      },
+      "/api/media/used": {
+        post: {
+          summary: "Record that a render uses a background (self-hosted)",
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: { type: "object", required: ["type", "media"], properties: { type: { type: "string", enum: ["image", "video"] }, media: { type: "object" } } },
+              },
+            },
+          },
+          responses: { "200": { description: "{ ok }" } },
+        },
+      },
+      "/api/media/favourite": {
+        post: {
+          summary: "Favourite or unfavourite a background, keeping its trim (self-hosted)",
+          requestBody: {
+            content: {
+              "application/json": {
+                schema: { type: "object", required: ["type", "media", "on"], properties: { type: { type: "string", enum: ["image", "video"] }, media: { type: "object" }, on: { type: "boolean" } } },
+              },
+            },
+          },
+          responses: { "200": { description: "{ ok }" } },
+        },
+      },
       "/api/media/more": {
         post: {
           summary: "Fetch new backgrounds into the library using rotating scenery keywords; never repeats a provider request",

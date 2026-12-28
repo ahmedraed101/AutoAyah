@@ -4,16 +4,26 @@ import type { MediaResult } from "./api";
 import {
   addBackgrounds,
   appendBackground,
+  clampTrim,
+  clockText,
   duplicateBackground,
+  firstSeconds,
+  isCutShort,
+  mediaRefFrom,
+  setTrim,
+  trimOrWhole,
   isMediaBackground,
   moveBackground,
   pickBackground,
   positionsOf,
+  playTimes,
   removeBackground,
   rowKeys,
   sameMedia,
   segmentFrom,
+  setPlay,
   setSeveral,
+  trimText,
 } from "./backgroundList";
 
 const config = (overrides: Record<string, unknown> = {}): VideoConfig =>
@@ -164,5 +174,168 @@ describe("duplicates", () => {
   it("add again appends another copy at the end", () => {
     const c = config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [a, b] });
     expect(appendBackground(c, media("1")).backgrounds).toEqual([a, b, a]);
+  });
+});
+
+describe("setPlay", () => {
+  const a = seg(media("1"));
+  const b = seg(media("2"));
+  const c = config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [a, b] });
+
+  it("sets the play of one background only", () => {
+    const play = { kind: "seconds", seconds: 5 } as const;
+    expect(setPlay(c, 1, play).backgrounds).toEqual([a, { ...b, play }]);
+  });
+
+  it("removes the key when play is undefined", () => {
+    const withPlay = setPlay(c, 0, { kind: "end" }).backgrounds!;
+    const back = setPlay(config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: withPlay }), 0, undefined).backgrounds!;
+    expect(back[0]).not.toHaveProperty("play");
+    expect(back).toEqual([a, b]);
+  });
+
+  it("setSeveral off drops play from the background it keeps", () => {
+    const list = [{ ...a, play: { kind: "end" as const } }, b];
+    expect(setSeveral(config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: list }), false).backgrounds![0]).not.toHaveProperty("play");
+  });
+
+  it("duplicating keeps play", () => {
+    const list = [{ ...a, play: { kind: "seconds" as const, seconds: 7 } }];
+    const dup = duplicateBackground(config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: list }), 0).backgrounds!;
+    expect(dup[1]).toEqual(list[0]);
+  });
+});
+
+describe("playTimes", () => {
+  const fps = 25;
+  const spans = [
+    { backgroundIndex: 0, from: 0, duration: 150 },
+    { backgroundIndex: 1, from: 150, duration: 100 },
+    { backgroundIndex: 0, from: 250, duration: 50 },
+  ];
+
+  it("lists the seconds one background is on screen", () => {
+    expect(playTimes(spans, 0, fps)).toEqual([
+      { start: 0, end: 6 },
+      { start: 10, end: 12 },
+    ]);
+    expect(playTimes(spans, 1, fps)).toEqual([{ start: 6, end: 10 }]);
+  });
+
+  it("merges neighbouring stretches of one background", () => {
+    const run = [
+      { backgroundIndex: 0, from: 0, duration: 50 },
+      { backgroundIndex: 0, from: 50, duration: 50 },
+    ];
+    expect(playTimes(run, 0, fps)).toEqual([{ start: 0, end: 4 }]);
+  });
+
+  it("is empty for a background that never shows", () => {
+    expect(playTimes(spans, 2, fps)).toEqual([]);
+  });
+});
+
+describe("isCutShort", () => {
+  const clip = (kind: "end" | undefined): BackgroundSegment => ({
+    type: "video",
+    fromAyah: 1,
+    toAyah: 1,
+    media: { provider: "upload", id: "a", url: "/a.mp4", duration: 12 },
+    ...(kind ? { play: { kind } } : {}),
+  });
+  it("tells a whole clip that lost its end from one that only gave up its fade", () => {
+    expect(isCutShort(clip("end"), [{ start: 0, end: 9.6 }])).toBe(true);
+    expect(isCutShort(clip("end"), [{ start: 0, end: 11.4 }])).toBe(false);
+    expect(isCutShort(clip(undefined), [{ start: 0, end: 4 }])).toBe(false);
+    expect(isCutShort(clip("end"), [])).toBe(false);
+  });
+});
+
+describe("mediaRefFrom and setTrim", () => {
+  it("keeps the trim only when one is set", () => {
+    expect(mediaRefFrom(media("1"))).not.toHaveProperty("trim");
+    expect(mediaRefFrom({ ...media("1", "video"), trim: { start: 2, end: 12 } }).trim).toEqual({ start: 2, end: 12 });
+  });
+
+  it("sets and removes the trim of one background", () => {
+    const a = seg(media("1", "video"));
+    const b = seg(media("2", "video"));
+    const c = config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [a, b] });
+    const set = setTrim(c, 1, { start: 0, end: 10 }).backgrounds!;
+    expect(set[0]).toEqual(a);
+    expect(set[1]!.media).toEqual({ ...b.media, trim: { start: 0, end: 10 } });
+    const back = setTrim(config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: set }), 1, undefined).backgrounds!;
+    expect(back[1]!.media).not.toHaveProperty("trim");
+    expect(back).toEqual([a, b]);
+  });
+
+  it("leaves a colour background alone", () => {
+    const c = config({ backgrounds: [color("#000")] });
+    expect(setTrim(c, 0, { start: 0, end: 5 }).backgrounds).toEqual([color("#000")]);
+  });
+});
+
+describe("trim helpers", () => {
+  it("rounds to tenths and keeps the part inside the clip", () => {
+    expect(clampTrim({ start: 1.26, end: 9.04 }, 30)).toEqual({ start: 1.3, end: 9 });
+    expect(clampTrim({ start: 25, end: 40 }, 30)).toEqual({ start: 25, end: 30 });
+    expect(clampTrim({ start: -2, end: 0.2 }, 30)).toEqual({ start: 0, end: 1 });
+  });
+
+  it("keeps at least a second", () => {
+    expect(clampTrim({ start: 5, end: 5.2 }, 30)).toEqual({ start: 4.2, end: 5.2 });
+  });
+
+  it("turns a part that covers the clip into undefined", () => {
+    expect(trimOrWhole({ start: 0.02, end: 9.98 }, 10)).toBeUndefined();
+    expect(trimOrWhole({ start: 0, end: 8 }, 10)).toEqual({ start: 0, end: 8 });
+    expect(trimOrWhole(undefined, 10)).toBeUndefined();
+  });
+
+  it("first seconds is whole when the clip is not longer", () => {
+    expect(firstSeconds(10, 30)).toEqual({ start: 0, end: 10 });
+    expect(firstSeconds(10, 10)).toBeUndefined();
+    expect(firstSeconds(15, 12)).toBeUndefined();
+  });
+
+  it("formats clock times with Arabic digits for ar", () => {
+    expect(clockText(5, "en")).toBe("0:05");
+    expect(clockText(65.4, "en")).toBe("1:05");
+    expect(clockText(5, "ar")).not.toMatch(/[0-9]/);
+  });
+});
+
+describe("isCutShort with a part", () => {
+  it("measures the part that is used, not the whole clip", () => {
+    const part: BackgroundSegment = {
+      type: "video",
+      fromAyah: 1,
+      toAyah: 1,
+      media: { provider: "upload", id: "a", url: "/a.mp4", duration: 60, trim: { start: 0, end: 10 } },
+      play: { kind: "end" },
+    };
+    expect(isCutShort(part, [{ start: 0, end: 8.6 }])).toBe(true);
+    expect(isCutShort(part, [{ start: 0, end: 9.5 }])).toBe(false);
+  });
+});
+
+describe("trimText", () => {
+  it("shows tenths only where an end is not a whole second", () => {
+    expect(trimText({ start: 6.5, end: 9 }, "en")).toBe("0:06.5–0:09");
+    expect(trimText({ start: 0, end: 59.96 }, "en")).toBe("0:00–1:00");
+    expect(trimText({ start: 6.5, end: 70 }, "ar")).toBe("٠:٠٦٫٥–١:١٠");
+  });
+});
+
+describe("setTrim with a learned length", () => {
+  it("fills in a missing length and never replaces a known one", () => {
+    const clip = (duration?: number): BackgroundSegment => ({
+      type: "video",
+      fromAyah: 1,
+      toAyah: 3,
+      media: { provider: "upload", id: "a", url: "/a.mp4", ...(duration ? { duration } : {}) },
+    });
+    expect(setTrim(config({ backgrounds: [clip()] }), 0, undefined, 9).backgrounds?.[0]?.media?.duration).toBe(9);
+    expect(setTrim(config({ backgrounds: [clip(12)] }), 0, undefined, 9).backgrounds?.[0]?.media?.duration).toBe(12);
   });
 });

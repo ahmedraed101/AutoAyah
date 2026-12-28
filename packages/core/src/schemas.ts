@@ -39,6 +39,12 @@ export const MediaUrlSchema = z
   .string()
   .refine((u) => /^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u), "Must be an http(s) URL or a /path on this server");
 
+/** The stretch of a video to use, in seconds of the file; it repeats when the background is on screen for longer. */
+export const MediaTrimSchema = z
+  .object({ start: z.number().min(0), end: z.number().positive() })
+  .refine((t) => t.end - t.start >= 1, "A video part must be at least one second long");
+export type MediaTrim = z.infer<typeof MediaTrimSchema>;
+
 export const MediaRefSchema = z.object({
   provider: z.enum(["pexels", "unsplash", "pixabay", "upload", "url", "bundled"]),
   id: z.string(),
@@ -50,7 +56,28 @@ export const MediaRefSchema = z.object({
   downloadLocation: z.string().optional(),
   /** Seconds — lets background videos loop seamlessly. */
   duration: z.number().positive().optional(),
+  trim: MediaTrimSchema.optional(),
 });
+
+/** Seconds of a video that are used: its chosen part, else the whole clip; undefined when the length is unknown. */
+export function usedSeconds(media: { duration?: number; trim?: MediaTrim } | undefined): number | undefined {
+  if (!media?.trim) return media?.duration;
+  const end = Math.min(media.trim.end, media.duration ?? Infinity);
+  return end - media.trim.start >= 1 ? end - media.trim.start : media.duration;
+}
+
+const AyahKeySchema = z.string().regex(/^\d{1,3}:\d{1,3}$/);
+
+/**
+ * When one background of a `backgroundChange` list plays: only its first `seconds`, to its `end`, or during the ayat
+ * `from`–`to` ("surah:ayah"). Without it, or when those ayat are not in the video, it plays in turn as `backgroundChange` says.
+ */
+export const BackgroundPlaySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("seconds"), seconds: z.number().min(1).max(600) }),
+  z.object({ kind: z.literal("end") }),
+  z.object({ kind: z.literal("ayah"), from: AyahKeySchema, to: AyahKeySchema }),
+]);
+export type BackgroundPlay = z.infer<typeof BackgroundPlaySchema>;
 
 export const BackgroundSegmentSchema = z.object({
   type: BackgroundTypeSchema,
@@ -59,6 +86,7 @@ export const BackgroundSegmentSchema = z.object({
   color: z.string().optional(),
   gradient: z.tuple([z.string(), z.string()]).optional(),
   media: MediaRefSchema.optional(),
+  play: BackgroundPlaySchema.optional(),
 });
 
 /** Plays all backgrounds in turn, starting over at the end of the list; their ayah ranges are then ignored. `end` plays each video in full and gives photos `seconds`. */

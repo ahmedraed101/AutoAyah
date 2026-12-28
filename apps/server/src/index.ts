@@ -74,7 +74,20 @@ store.warnIfUnreadable();
 // Verdicts recorded while the detector was unavailable were never checked; drop them so they get re-checked.
 db.deleteVerdictsByMethod("unchecked");
 const cache = createFsCache(env.dataDir);
-const mediaLibrary = new MediaLibrary(db, cache);
+const mediaLibrary = new MediaLibrary(db, cache, path.join(env.dataDir, "uploads"));
+// Hosted mode keeps saved media in the browser, so the server does not collect visitors' media.
+if (env.APP_MODE === "self_hosted") {
+  mediaLibrary.seedSaved(
+    db.listJobs().flatMap((job) => {
+      try {
+        const parsed = VideoConfigSchema.safeParse(JSON.parse(job.config_json));
+        return parsed.success ? [{ config: parsed.data, at: job.created_at }] : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+}
 
 if (env.APP_MODE === "hosted" && !env.APP_PASSWORD) {
   console.warn("[autoayah] APP_MODE=hosted without APP_PASSWORD: anyone who can reach this server can render videos.");
@@ -964,6 +977,32 @@ app.post(
   handle(async (req, res) => {
     const seg = z.object({ type: z.enum(["image", "video"]), media: MediaRefSchema }).parse(req.body);
     res.json({ url: await mediaLibrary.keep(seg) });
+  }),
+);
+
+const SavedSegSchema = z.object({ type: z.enum(["image", "video"]), media: MediaRefSchema });
+app.get(
+  "/api/media/saved",
+  handle(async (req, res) => {
+    if (env.storageMode !== "db") return void res.json({ favourites: [], recent: [] });
+    res.json(await mediaLibrary.saved(mediaKind(req.query.kind)));
+  }),
+);
+app.post(
+  "/api/media/used",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    mediaLibrary.markUsed(SavedSegSchema.parse(req.body));
+    res.json({ ok: true });
+  }),
+);
+app.post(
+  "/api/media/favourite",
+  handle(async (req, res) => {
+    if (!requireDbStorage(res)) return;
+    const body = SavedSegSchema.extend({ on: z.boolean() }).parse(req.body);
+    mediaLibrary.setFavourite(body, body.on);
+    res.json({ ok: true });
   }),
 );
 

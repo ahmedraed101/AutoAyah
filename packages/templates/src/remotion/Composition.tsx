@@ -1,6 +1,6 @@
-import { AbsoluteFill, Audio, Img, Loop, OffthreadVideo, Sequence, Video, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, Video, interpolate, useCurrentFrame } from "remotion";
 import { useEffect, useState, type CSSProperties } from "react";
-import { DEFAULT_PHRASE_DIM, facingPage, type AudioConfig, type BackgroundSegment, type StyleConfig, type Transition } from "@autoayah/core";
+import { DEFAULT_PHRASE_DIM, facingPage, usedSeconds, type AudioConfig, type BackgroundSegment, type StyleConfig, type Transition } from "@autoayah/core";
 import type { CompositionProps } from "../types";
 import { BackgroundLayer, backgroundTone } from "../Background";
 import { AyahTafsirSlide, BasmalaSlide, MushafPageSlide, PhraseSlide, type SlideProps } from "../slides";
@@ -12,8 +12,11 @@ import {
   backgroundSpans,
   isBackgroundSequence,
   layoutSpans,
+  loopCopies,
+  loopCopyLevel,
   pageOf,
   slideStateAt,
+  usedStart,
   type BackgroundSpan,
   type LayoutSpan,
 } from "./frames";
@@ -171,10 +174,14 @@ function SpanBackground({
   const at = span.from + frame;
   const media = background?.media?.url ? asset(background.media.url) : undefined;
   const videoStyle = { width: "100%", height: "100%", objectFit: "cover" as const };
-  const loopFrames = background?.media?.duration ? Math.max(1, Math.floor(background.media.duration * fps)) : 0;
+  const used = usedSeconds(background?.media);
+  const loopFrames = used ? Math.max(1, Math.floor(used * fps)) : 0;
   const isMedia = background?.type === "image" || background?.type === "video";
   const fadeOut = span.tail ? Math.min(1, Math.max(0, (span.duration + span.tail - frame) / span.tail)) : 1;
   const volume = audio.backgroundVideoSound ? audio.backgroundVideoVolume * masterVolAt(at) * backgroundOpacity(span, at) * fadeOut : 0;
+  const copies = loopFrames ? loopCopies(span.duration + span.tail, loopFrames, fps) : [];
+  const levels = copies.map((_, k) => loopCopyLevel(copies, k, frame));
+  const startFrame = Math.round(usedStart(background?.media) * fps);
   return (
     <AbsoluteFill style={{ opacity: backgroundOpacity(span, at) }}>
       <BackgroundLayer
@@ -186,9 +193,20 @@ function SpanBackground({
         videoElement={
           background?.type === "video" && media ? (
             loopFrames ? (
-              <Loop durationInFrames={loopFrames}>
-                <OffthreadVideo src={media} muted={!audio.backgroundVideoSound} volume={volume} style={videoStyle} />
-              </Loop>
+              // Each copy blends in over the one below it, which keeps its full level, so the brightness does not dip.
+              copies.map((copy, k) => (
+                <Sequence key={copy.from} from={copy.from} durationInFrames={copy.duration} premountFor={fps}>
+                  <AbsoluteFill style={{ opacity: levels[k] }}>
+                    <OffthreadVideo
+                      src={media}
+                      trimBefore={startFrame}
+                      muted={!audio.backgroundVideoSound}
+                      volume={volume * levels[k]! * (1 - (levels[k + 1] ?? 0))}
+                      style={videoStyle}
+                    />
+                  </AbsoluteFill>
+                </Sequence>
+              ))
             ) : (
               <Video src={media} loop muted={!audio.backgroundVideoSound} volume={volume} style={videoStyle} />
             )

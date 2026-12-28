@@ -112,6 +112,13 @@ export class Db {
         next_page INTEGER NOT NULL,
         done INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS saved_media (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        item_json TEXT NOT NULL,
+        favourite_at TEXT,
+        used_at TEXT
+      );
       CREATE INDEX IF NOT EXISTS jobs_status_idx ON jobs(status);
       CREATE INDEX IF NOT EXISTS jobs_hash_idx ON jobs(config_hash);
       CREATE INDEX IF NOT EXISTS jobs_created_idx ON jobs(created_at);
@@ -378,6 +385,34 @@ export class Db {
     this.raw.prepare("DELETE FROM media_library").run();
   }
 
+  /** Newest insert first, so callers can sort by their timestamps and keep ties in call order. */
+  listSavedMedia(kind: string): SavedMediaRow[] {
+    return this.raw.prepare("SELECT * FROM saved_media WHERE kind = ? ORDER BY rowid DESC").all(kind) as SavedMediaRow[];
+  }
+
+  getSavedMedia(id: string): SavedMediaRow | undefined {
+    return this.raw.prepare("SELECT * FROM saved_media WHERE id = ?").get(id) as SavedMediaRow | undefined;
+  }
+
+  putSavedMedia(row: SavedMediaRow) {
+    this.raw
+      .prepare(
+        `INSERT INTO saved_media (id,kind,item_json,favourite_at,used_at) VALUES (?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, item_json=excluded.item_json,
+           favourite_at=excluded.favourite_at, used_at=excluded.used_at`,
+      )
+      .run(row.id, row.kind, row.item_json, row.favourite_at, row.used_at);
+  }
+
+  deleteSavedMedia(id: string) {
+    this.raw.prepare("DELETE FROM saved_media WHERE id = ?").run(id);
+  }
+
+  countSavedMedia(): number {
+    const row = this.raw.prepare("SELECT COUNT(*) AS n FROM saved_media").get() as { n: number };
+    return row.n;
+  }
+
   getCursor(key: string): CursorRow | undefined {
     return this.raw.prepare("SELECT * FROM media_cursors WHERE key = ?").get(key) as CursorRow | undefined;
   }
@@ -540,6 +575,14 @@ export type LibraryMediaRow = {
 };
 
 export type CursorRow = { key: string; next_page: number; done: number };
+
+export type SavedMediaRow = {
+  id: string;
+  kind: string;
+  item_json: string;
+  favourite_at: string | null;
+  used_at: string | null;
+};
 
 export type SeriesRow = { id: string; name: string; config_json: string; created_at: string; updated_at: string };
 export type SeriesItemRow = { series_id: string; unit_key: string; job_id: string; created_at: string };

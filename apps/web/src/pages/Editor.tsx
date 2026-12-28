@@ -18,12 +18,13 @@ import {
   spansSurahs,
   withWordHighlight,
   withoutWordHighlight,
+  type BackgroundSegment,
   type PhraseOverride,
   type VideoConfig,
   type VideoMode,
 } from "@autoayah/core";
 import { Link } from "react-router-dom";
-import { AutoAyahComposition, restFrame, settledFrame } from "@autoayah/templates";
+import { AutoAyahComposition, backgroundSpans, restFrame, settledFrame } from "@autoayah/templates";
 import { api, type MediaResult, type PreviewResult } from "../api";
 import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
@@ -41,23 +42,32 @@ import { defaultPreset, savedItems } from "../savedItems";
 import { undoTo } from "../undo";
 import { RangePicker } from "../components/RangePicker";
 import { PhraseEditor } from "../components/PhraseEditor";
-import { MediaGrid, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { FavouritesButton, MediaSections, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { BackgroundTimeline } from "../components/BackgroundTimeline";
 import { MediaPreview } from "../components/MediaPreview";
 import { useDragSort } from "../dragSort";
 import {
   addBackgrounds,
+  trimText,
   appendBackground,
   duplicateBackground,
   isInList,
+  isCutShort,
   isMediaBackground,
   moveBackground,
   pickBackground,
+  playTimes,
   positionsOf,
   removeBackground,
   rowKeys,
   sameMedia,
+  sameTrim,
+  segmentIdentity,
+  setPlay,
   setSeveral,
+  setTrim,
 } from "../backgroundList";
+import { BackgroundPlay, PlayTimes } from "../components/BackgroundPlay";
 import { useDivisionTitle } from "../components/SurahLabel";
 import { localDigits, projectLabel, rangeText, surahTitle, useSurahs } from "../surahs";
 import { languageName } from "../catalog";
@@ -83,8 +93,25 @@ const clock = (sec: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-/** Fields that change the composed video (export format does not). */
-const previewKey = (c: VideoConfig) => JSON.stringify({ ...c, export: undefined, pngFrame: undefined });
+/** Fields that can move a slide in time; a timeline with the recitation stays exact while only backgrounds and sound levels change. */
+const timingKey = (c: VideoConfig) =>
+  JSON.stringify({ ...c, export: undefined, pngFrame: undefined, pngAyah: undefined, backgrounds: undefined, backgroundChange: undefined, audio: undefined });
+
+/** The composed video with the backgrounds and sound levels as they are now, on the copies of the files the server already saved. */
+function withLiveBackgrounds(result: PreviewResult, config: VideoConfig): PreviewResult {
+  const saved = result.config.backgrounds;
+  const backgrounds = config.backgrounds.map((b) => {
+    const url = saved.find((s) => sameMedia(segmentIdentity(s), segmentIdentity(b)))?.media?.url;
+    return b.media && url ? { ...b, media: { ...b.media, url } } : b;
+  });
+  const slides =
+    backgrounds.length > 1 ? result.timeline.slides : result.timeline.slides.map((s) => (s.backgroundIndex ? { ...s, backgroundIndex: 0 } : s));
+  return {
+    ...result,
+    timeline: { ...result.timeline, slides },
+    config: { ...result.config, backgrounds, backgroundChange: config.backgroundChange, audio: config.audio },
+  };
+}
 
 /** Fields the server needs for the text-only view; timing, style and backgrounds are applied in the browser. */
 const draftKey = (c: VideoConfig) =>
@@ -132,7 +159,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const reciterTimed = !missing.reciter && reciters.find((r) => r.id === config.reciter)?.hasWordTimings === true;
   const [translations, setTranslations] = useState<Option[]>([]);
   const [draft, setDraft] = useState<PreviewResult>();
-  const [composed, setComposed] = useState<{ key: string; result: PreviewResult }>();
+  const [composed, setComposed] = useState<{ timing: string; result: PreviewResult }>();
   const [composing, setComposing] = useState(false);
   const [error, setError] = useState<string>();
   const [draftError, setDraftError] = useState<string>();
@@ -144,7 +171,9 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const library = useBackgroundLibrary(panel === "background");
   const [mediaQuery, setMediaQuery] = useState("");
   /** `row` is set when the preview was opened from a list row: its remove and add-again act on that row. */
-  const [previewBg, setPreviewBg] = useState<{ item: MediaResult; row?: number }>();
+  /** The row the timing strip pointed at, lit for a moment. */
+  const [flashRow, setFlashRow] = useState<number>();
+  const [previewBg, setPreviewBg] = useState<{ item: MediaResult; row: number }>();
   /** Undefined until the user picks a view: then edit when there is a media background, else browse. */
   const [bgView, setBgView] = useState<"browse" | "edit">();
   const mediaCount = config.backgrounds.filter(isMediaBackground).length;
@@ -175,6 +204,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       return;
     }
     if (body.current) bgTop.current[shownBgView] = body.current.scrollTop;
+    if (view === "browse") void library.refreshSaved();
     setBgView(view);
   };
   const bgFields = useRef<HTMLDivElement>(null);
@@ -302,13 +332,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textKey]);
 
-  // Any edit after composing goes back to the live view, and cancels a compose in flight.
-  const fullKey = previewKey(config);
-  const isComposed = composed?.key === fullKey && !missing.reciter;
+  // Any edit that moves the text or the recitation goes back to the live view, and cancels a compose in flight.
+  const exactKey = timingKey(config);
+  const isComposed = composed?.timing === exactKey && !missing.reciter;
   useEffect(() => {
     composeAbort.current?.abort();
     playWhenComposed.current = false;
-  }, [fullKey]);
+  }, [exactKey]);
 
   const liveTimeline = useMemo(() => {
     if (!draft) return undefined;
@@ -316,8 +346,12 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     return buildTimeline(config, { ...draft, surah: draft.config.surah, ayat, draft: true });
   }, [draft, config]);
 
-  const shown: PreviewResult | undefined = isComposed
-    ? composed.result
+  const composedView = useMemo(
+    () => (isComposed && composed ? withLiveBackgrounds(composed.result, config) : undefined),
+    [isComposed, composed, config],
+  );
+  const shown: PreviewResult | undefined = composedView
+    ? composedView
     : draft && liveTimeline
       ? { ...draft, timeline: liveTimeline, config, warnings: [...new Set([...draft.warnings, ...liveTimeline.warnings])] }
       : undefined;
@@ -330,7 +364,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
       p.pause();
       return;
     }
-    const from = composed.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
+    const from = composed!.result.timeline.slides.find((s) => ayahKey(s.ayah.surah ?? config.surah, s.ayah.number) === selectedAyah);
     p.seekTo(from ? restFrame(from) : 0);
     if (playWhenComposed.current) p.play();
     playWhenComposed.current = false;
@@ -421,21 +455,20 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     return { width: Math.round(aspect.width * scale), height: Math.round(aspect.height * scale) };
   }, [aspect, viewport]);
 
-  const compose = async () => {
+  const compose = async (play = true) => {
     if (missing.reciter) {
       setPanel("recitation");
       return;
     }
     const ac = new AbortController();
     composeAbort.current = ac;
-    const key = fullKey;
     setComposing(true);
     setError(undefined);
     try {
       const result = await api.preview(config, ac.signal);
       if (ac.signal.aborted) return;
-      playWhenComposed.current = true;
-      setComposed({ key, result });
+      playWhenComposed.current = play;
+      setComposed({ timing: exactKey, result });
     } catch (e) {
       if ((e as Error).name !== "AbortError") setError((e as Error).message);
     } finally {
@@ -518,6 +551,29 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     rememberMedia(m, appConfig?.storageMode);
   };
 
+  const removeRow = (index: number) => {
+    const snapshot = takeSnapshot(editorStore.getState());
+    bgUpdate((c) => removeBackground(c, index));
+    if (!template) showToast(t("bgRemoved"), { undo: () => undoTo(editorStore, snapshot) });
+  };
+
+  /** Opens the part picker of a video row, and shows the part in use. */
+  const partButton = (b: BackgroundSegment, index: number) => {
+    const m = b.media;
+    if (b.type !== "video" || !m) return null;
+    return (
+      <button
+        type="button"
+        className={`btn btn-quiet bg-part${m.trim ? " is-on" : ""}`}
+        aria-label={`${t("partButton")}: ${localDigits(index + 1, lang)}`}
+        onClick={() => setPreviewBg({ item: { ...m, type: "video" }, row: index })}
+      >
+        <Icon name="scissors" size={16} />
+        {m.trim ? <bdi dir="ltr">{trimText(m.trim, lang)}</bdi> : t("partButton")}
+      </button>
+    );
+  };
+
   /** Uploads one after another; a failed file is reported but the ones that worked are still added. */
   const onUpload = async (files: File[]) => {
     const added: MediaResult[] = [];
@@ -552,6 +608,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const several = Boolean(config.backgroundChange);
   const attributions = [...new Set(config.backgrounds.map((b) => b.media?.attribution).filter((a): a is string => Boolean(a)))];
   const bgKeys = rowKeys(config.backgrounds);
+  /** Only a timeline with the recitation loaded: the draft's lengths are guesses, too rough to show as times. */
+  const timeline = isComposed ? composed?.result.timeline : undefined;
+  /** Where each background is on screen; undefined until the exact timeline is known. */
+  const playSpans = useMemo(
+    () => (timeline && several && config.backgrounds.length > 1 ? backgroundSpans({ timeline, config }) : undefined),
+    [timeline, config, several],
+  );
   /** Every position of the item, e.g. "1، 4" in Arabic. */
   const orderOf = (m: MediaResult) => {
     const hits = positionsOf(config.backgrounds, m);
@@ -1166,7 +1229,22 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 <button type="submit" className="btn btn-quiet" disabled={library.searching}>
                   {t("search")}
                 </button>
+                <label className="btn btn-quiet media-upload" title={t("upload")}>
+                  <Icon name="upload" size={18} />
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    aria-label={t("upload")}
+                    multiple={several}
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = "";
+                      if (files.length) void onUpload(files);
+                    }}
+                  />
+                </label>
               </form>
+                    <div className="media-kinds">
               <Segmented
                 value={library.mediaKind}
                 onChange={(kind) => {
@@ -1178,28 +1256,10 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   { value: "video", label: t("videos") },
                 ]}
               />
+                      <FavouritesButton library={library} />
+                    </div>
                   </div>
-                  {several ? <p className="field-hint">{t("bgBrowseHint")}</p> : null}
-                  <div className="btn-row">
-                <label className="btn btn-quiet">
-                  <Icon name="upload" size={18} />
-                  {t("upload")}
-                  <input
-                    type="file"
-                    accept="image/*,video/*"
-                    multiple={several}
-                    hidden
-                    onChange={(e) => {
-                      const files = Array.from(e.target.files ?? []);
-                      e.target.value = "";
-                      if (files.length) void onUpload(files);
-                    }}
-                  />
-                </label>
-                  </div>
-              <p className="field-hint">
-                {t("peopleFiltered")} {t("mediaSaved")}
-              </p>
+                  {several && !mediaCount ? <p className="field-hint">{t("bgBrowseHint")}</p> : null}
               {library.mediaNote ? <p className="notice warn">{library.mediaNote}</p> : null}
               {library.mediaNote && library.mediaKind === "video" && /settings/i.test(library.mediaNote) ? (
                 <Link className="btn btn-quiet" to="/settings">
@@ -1209,24 +1269,25 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
               {library.query && !library.searching && !library.media.length && !library.mediaNote ? (
                 <p className="field-hint">{t("mediaNoResults")}</p>
               ) : null}
-              {library.media.length ? (
-                <MediaGrid
-                  items={library.media}
-                  isSelected={(m) => isInList(config.backgrounds, m)}
-                  orderOf={several ? orderOf : undefined}
-                  onAddAgain={several ? addAgain : undefined}
-                  actionLabel={(_m, on) => (several ? t(on ? "removeBackground" : "addBackground") : t(on ? "selectedBackground" : "useBackground"))}
-                  actionDisabled={(_m, on) => !several && on}
-                  onPick={applyMedia}
-                />
-              ) : null}
-              {library.mediaDone ? (
-                <p className="field-hint">{t("mediaExhausted")}</p>
-              ) : (
-                <button type="button" className="btn btn-quiet load-more" disabled={library.searching} onClick={() => void library.loadMore(library.mediaKind)}>
-                  {library.searching ? t("searching") : t("loadMore")}
-                </button>
-              )}
+              <MediaSections
+                library={library}
+                isSelected={(m) => isInList(config.backgrounds, m)}
+                orderOf={several ? orderOf : undefined}
+                onAddAgain={several ? addAgain : undefined}
+                partOf={(m) => config.backgrounds[positionsOf(config.backgrounds, m).at(-1) ?? -1]?.media?.trim}
+                onPart={(m) => {
+                  bgUpdate((c) => setTrim(c, positionsOf(c.backgrounds, m).at(-1) ?? -1, m.trim, m.duration));
+                  library.rememberPart(m);
+                }}
+                actionLabel={(_m, on) => (several ? t(on ? "removeBackground" : "addBackground") : t(on ? "selectedBackground" : "useBackground"))}
+                actionDisabled={(_m, on) => !several && on}
+                onPick={applyMedia}
+                isFavourite={library.isFavourite}
+                onFavourite={library.toggleFavourite}
+              />
+              <p className="field-hint">
+                {t("peopleFiltered")} {t("mediaSaved")}
+              </p>
                 </div>
               ) : (
                 <div className="bg-view" ref={editRef}>
@@ -1296,6 +1357,25 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   ) : (
                     <>
                       {mediaCount ? <p className="field-hint">{t("bgSeveralHint")}</p> : null}
+                      {playSpans && timeline ? (
+                        <BackgroundTimeline
+                          spans={playSpans}
+                          backgrounds={config.backgrounds}
+                          fps={timeline.fps}
+                          totalFrames={timeline.totalFrames}
+                          lang={lang}
+                          onPick={(index, frame) => {
+                            player.current?.seekTo(frame);
+                            const row = bgList.current?.children[index] as HTMLElement | undefined;
+                            row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                            setFlashRow(index);
+                          }}
+                        />
+                      ) : several && !template && config.backgrounds.length >= 2 ? (
+                        <button type="button" className="btn btn-quiet btn-sm" disabled={composing} onClick={() => void compose(false)}>
+                          {t(composing ? "composing" : "showTiming")}
+                        </button>
+                      ) : null}
                       {config.backgrounds.length ? (
                         <ol className={`bg-list${sort.drag ? " sorting" : ""}`} ref={bgList}>
                           {config.backgrounds.map((b, i) => {
@@ -1303,11 +1383,13 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                             if (!m) return null;
                             const n = localDigits(i + 1, lang);
                             const last = i === config.backgrounds.length - 1;
+                            const times = playSpans && timeline ? playTimes(playSpans, i, timeline.fps) : undefined;
                             return (
                               <li
                                 key={bgKeys[i]}
                                 data-index={i}
-                                className={`bg-row${config.backgrounds.length > 1 ? " sortable" : ""}${sort.drag?.from === i ? " dragging" : ""}`}
+                                className={`bg-row${config.backgrounds.length > 1 ? " sortable" : ""}${sort.drag?.from === i ? " dragging" : ""}${flashRow === i ? " flash" : ""}`}
+                                onAnimationEnd={() => setFlashRow(undefined)}
                                 style={sort.rowStyle(i)}
                                 onPointerDown={(e) => sort.onPointerDown(e, i)}
                               >
@@ -1325,8 +1407,11 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                                   )}
                                 </button>
                                 <span className="bg-text">
-                                  {t(b.type === "video" ? "bgVideo" : "bgPhoto")}
-                                  {m.photographer ? ` · ${m.photographer}` : ""}
+                                  <span className="bg-name">
+                                    {t(b.type === "video" ? "bgVideo" : "bgPhoto")}
+                                    {m.photographer ? ` · ${m.photographer}` : ""}
+                                  </span>
+                                  {times ? <PlayTimes ranges={times} lang={lang} /> : null}
                                 </span>
                                 <span className="bg-move">
                                   <button
@@ -1380,11 +1465,25 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                                   onClick={() => {
                                     const count = config.backgrounds.length;
                                     pendingFocus.current = count > 1 ? { index: Math.min(i, count - 2), act: "remove" } : "browse";
-                                    bgUpdate((c) => removeBackground(c, i));
+                                    removeRow(i);
                                   }}
                                 >
                                   <Icon name="close" size={18} />
                                 </button>
+                                {config.backgrounds.length > 1 ? null : partButton(b, i)}
+                                {config.backgrounds.length > 1 ? (
+                                  <BackgroundPlay
+                                    n={n}
+                                    config={config}
+                                    background={b}
+                                    lang={lang}
+                                    selectedAyah={selectedAyah}
+                                    cut={isCutShort(b, times ?? [])}
+                                    onChange={(play) => bgUpdate((c) => setPlay(c, i, play))}
+                                  >
+                                    {partButton(b, i)}
+                                  </BackgroundPlay>
+                                ) : null}
                               </li>
                             );
                           })}
@@ -1405,6 +1504,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                       { value: "ayah", label: t("bgByAyah") },
                     ]}
                   />
+                  {config.backgrounds.some((b) => b.play) ? <p className="field-hint">{t("playGeneralHint")}</p> : null}
                   {config.backgroundChange?.by === "end" ? <p className="field-hint">{t("bgByEndHint")}</p> : null}
                   {config.backgroundChange?.by === "ayah" ? <p className="field-hint">{t("bgByAyahHint")}</p> : null}
                   {config.backgroundChange?.by === "seconds" || (config.backgroundChange?.by === "end" && config.backgrounds.some((b) => !b.media?.duration)) ? (
@@ -1482,28 +1582,24 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
           {previewBg ? (
             <MediaPreview
               item={previewBg.item}
-              action={
-                previewBg.row !== undefined
-                  ? t("removeBackground")
-                  : t(isInList(config.backgrounds, previewBg.item) ? (several ? "removeBackground" : "selectedBackground") : several ? "addBackground" : "useBackground")
-              }
-              disabled={previewBg.row === undefined && !several && isInList(config.backgrounds, previewBg.item)}
-              onPick={() => {
-                const row = previewBg.row;
-                if (row !== undefined) bgUpdate((c) => removeBackground(c, row));
-                else applyMedia(previewBg.item);
+              action={t("partDone")}
+              disabled={false}
+              onPick={(m) => {
+                const changed = !sameTrim(m.trim, previewBg.item.trim);
+                if (changed || (m.duration && !previewBg.item.duration)) bgUpdate((c) => setTrim(c, previewBg.row, m.trim, m.duration));
+                if (changed) library.rememberPart(m);
               }}
+              onRemove={() => removeRow(previewBg.row)}
               onAddAgain={
-                previewBg.row !== undefined
-                  ? () => {
-                      const row = previewBg.row!;
-                      bgUpdate((c) => duplicateBackground(c, row));
-                      rememberMedia(previewBg.item, appConfig?.storageMode);
+                several
+                  ? (m) => {
+                      bgUpdate((c) => setTrim({ ...c, ...duplicateBackground(c, previewBg.row) }, previewBg.row + 1, m.trim));
+                      rememberMedia(m, appConfig?.storageMode);
                     }
-                  : several && isInList(config.backgrounds, previewBg.item)
-                    ? () => addAgain(previewBg.item)
-                    : undefined
+                  : undefined
               }
+              favourite={library.isFavourite(previewBg.item)}
+              onFavourite={library.toggleFavourite}
               onClose={() => setPreviewBg(undefined)}
             />
           ) : null}

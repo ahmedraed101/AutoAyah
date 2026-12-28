@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { useTranslation } from "react-i18next";
+import type { MediaTrim } from "@autoayah/core";
 import { api, type MediaResult } from "../api";
 import { browserStore } from "../browserStore";
+import { clockText, trimText } from "../backgroundList";
+import { loadSaved, markUsed, savedId, setFavourite, type SavedView } from "../savedMedia";
 import { useEditor } from "../store";
 import { localDigits } from "../surahs";
+import { showToast } from "./Feedback";
 import { Icon } from "./Icon";
 import { MediaPreview } from "./MediaPreview";
 
@@ -11,8 +15,9 @@ export { mediaRefFrom } from "../backgroundList";
 
 const keyOf = (m: { type: string; provider: string; id: string }) => `${m.type}-${m.provider}-${m.id}`;
 
-/** Tell Unsplash it was used, and keep a local copy so renders don't depend on the provider staying up. */
+/** Tell Unsplash it was used, keep a local copy so renders don't depend on the provider staying up, and note it in recent. */
 export function rememberMedia(m: MediaResult, storageMode?: string) {
+  void markUsed(m, storageMode).catch(() => undefined);
   if (m.provider === "unsplash" && m.downloadLocation) {
     const keys = storageMode === "browser" ? browserStore.getKeys() : Promise.resolve(undefined);
     void keys.then((k) => api.trackUnsplash(m.downloadLocation!, k?.unsplash).catch(() => undefined));
@@ -40,6 +45,21 @@ function videoDuration(src: string) {
   });
 }
 
+type Kind = "image" | "video";
+type SavedState = Record<Kind, SavedView>;
+
+const noSaved: SavedView = { favourites: [], recent: [] };
+
+/** The lists after an item is marked or unmarked; the last-used order stays as it is. */
+const withFavourite = (s: SavedView, m: MediaResult, on: boolean): SavedView => {
+  const id = savedId(m);
+  const others = s.favourites.filter((f) => savedId(f) !== id);
+  return {
+    favourites: on ? [{ ...m, favourite: true }, ...others] : others,
+    recent: s.recent.map((r) => (savedId(r) === id ? { ...r, favourite: on } : r)),
+  };
+};
+
 /** People-filtered library shown in the editor and when a series picks its backgrounds. Stock search replaces it while active. */
 export function useBackgroundLibrary(active: boolean) {
   const { t } = useTranslation();
@@ -57,6 +77,8 @@ export function useBackgroundLibrary(active: boolean) {
   const listKey = useRef("");
   const searchPage = useRef(1);
   const searchPortrait = useRef(false);
+  const [saved, setSaved] = useState<SavedState>({ image: noSaved, video: noSaved });
+  const [filter, setFilter] = useState<"all" | "favourites">("all");
 
   const browserKeys = async () => (appConfig?.storageMode === "browser" ? await browserStore.getKeys() : undefined);
 
@@ -122,6 +144,20 @@ export function useBackgroundLibrary(active: boolean) {
     await runSearch(mediaKind, q, portrait, 1);
   };
 
+  const loadSavedLists = async () => {
+    try {
+      const [image, video] = await Promise.all([loadSaved("image", appConfig?.storageMode), loadSaved("video", appConfig?.storageMode)]);
+      setSaved({ image, video });
+    } catch {
+      // Without the saved lists the library still works.
+    }
+  };
+
+  useEffect(() => {
+    if (active) void loadSavedLists();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, mediaKind]);
+
   useEffect(() => {
     if (!active) return;
     if (shownKind.current !== mediaKind) setMedia([]);
@@ -163,18 +199,156 @@ export function useBackgroundLibrary(active: boolean) {
     return added;
   };
 
-  return { media, mediaKind, setMediaKind, mediaNote, mediaDone, searching, query, search, loadMore, upload };
+  const isFavourite = (m: MediaResult) => saved[m.type].favourites.some((f) => savedId(f) === savedId(m));
+
+  /** Updates the screen at once; a failed save loads the lists as they are stored. */
+  const toggleFavourite = (m: MediaResult) => {
+    const on = !isFavourite(m);
+    setSaved((prev) => ({ ...prev, [m.type]: withFavourite(prev[m.type], m, on) }));
+    setFavourite(m, on, appConfig?.storageMode).catch((err: Error) => {
+      void loadSavedLists();
+      showToast(err.message, { error: true });
+    });
+  };
+
+  /** A favourite remembers the part last chosen for it. */
+  const rememberPart = (m: MediaResult) => {
+    if (!isFavourite(m)) return;
+    const id = savedId(m);
+    setSaved((prev) => {
+      const view = prev[m.type];
+      const update = (list: SavedView["recent"]) => list.map((f) => (savedId(f) === id ? { ...f, trim: m.trim } : f));
+      return { ...prev, [m.type]: { favourites: update(view.favourites), recent: update(view.recent) } };
+    });
+    setFavourite(m, true, appConfig?.storageMode).catch((err: Error) => {
+      void loadSavedLists();
+      showToast(err.message, { error: true });
+    });
+  };
+
+  return {
+    media,
+    mediaKind,
+    setMediaKind,
+    mediaNote,
+    mediaDone,
+    searching,
+    query,
+    search,
+    loadMore,
+    upload,
+    filter,
+    setFilter,
+    favourites: saved[mediaKind].favourites,
+    recent: saved[mediaKind].recent,
+    isFavourite,
+    toggleFavourite,
+    rememberPart,
+    refreshSaved: loadSavedLists,
+  };
 }
 
-export function MediaGrid({
-  items,
-  isSelected,
+export type BackgroundLibrary = ReturnType<typeof useBackgroundLibrary>;
+
+/** The clock of a video's length, or of its used part ("0:03–0:13"), shown on its tile. */
+const lengthText = (m: MediaResult, lang: string) => {
+  if (m.type !== "video" || !m.duration) return undefined;
+  if (!m.trim) return clockText(m.duration, lang);
+  return trimText(m.trim, lang);
+};
+
+/** A tile starts playing its video after the pointer rests on it this long. */
+const HOVER_DELAY_MS = 300;
+
+function MediaTile({
+  m,
+  index,
+  on,
+  order,
+  favourite,
+  hovering,
+  onHover,
   onPick,
-  orderOf,
-  actionLabel,
-  actionDisabled,
-  onAddAgain,
+  onPreview,
+  onFavourite,
 }: {
+  m: MediaResult;
+  index: number;
+  on: boolean;
+  order?: string;
+  favourite?: boolean;
+  hovering: boolean;
+  onHover: (key: string | undefined) => void;
+  onPick: () => void;
+  onPreview: () => void;
+  onFavourite?: () => void;
+}) {
+  const { t } = useTranslation();
+  const { lang } = useEditor();
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const length = lengthText(m, lang);
+
+  const enter = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse" || m.type !== "video" || !m.url) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    window.clearTimeout(timer.current);
+    const key = keyOf(m);
+    timer.current = window.setTimeout(() => onHover(key), HOVER_DELAY_MS);
+  };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    onHover(undefined);
+  };
+
+  return (
+    <div className={`media-tile${on ? " on" : ""}${m.checked === false ? " unchecked" : ""}`} onPointerEnter={enter} onPointerLeave={leave}>
+      <button type="button" className="media-tile-select" title={m.attribution} aria-pressed={on} onClick={onPick}>
+        {m.previewUrl !== undefined || m.type !== "video" ? (
+          <img src={m.previewUrl ?? m.url} alt={m.attribution ?? ""} loading="lazy" />
+        ) : (
+          <video src={m.url} preload="metadata" muted playsInline />
+        )}
+        {hovering && m.type === "video" && m.url ? <video className="media-tile-hover" src={m.url} muted loop autoPlay playsInline /> : null}
+        {order !== undefined ? (
+          <span className="tick tick-num">{order}</span>
+        ) : on ? (
+          <span className="tick">
+            <Icon name="check" size={14} />
+          </span>
+        ) : null}
+      </button>
+      {onFavourite ? (
+        <button
+          type="button"
+          className="media-fav-btn"
+          aria-pressed={!!favourite}
+          aria-label={`${favourite ? t("unfavourite") : t("favourite")}: ${m.attribution ?? localDigits(index + 1, lang)}`}
+          title={favourite ? t("unfavourite") : t("favourite")}
+          onClick={onFavourite}
+        >
+          <Icon name="heart" size={16} />
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="media-preview-btn"
+        aria-label={`${t("previewMedia")}: ${m.attribution ?? localDigits(index + 1, lang)}`}
+        title={t("previewMedia")}
+        onClick={onPreview}
+      >
+        <Icon name={m.type === "video" ? "play" : "expand"} size={14} />
+      </button>
+      {length ? (
+        <span className="media-tile-len" dir="ltr">
+          {length}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export type MediaGridProps = {
   items: MediaResult[];
   isSelected: (m: MediaResult) => boolean;
   onPick: (m: MediaResult) => void;
@@ -185,61 +359,136 @@ export function MediaGrid({
   actionDisabled?: (m: MediaResult, selected: boolean) => boolean;
   /** Offered in the preview of an item that is already in use. */
   onAddAgain?: (m: MediaResult) => void;
-}) {
+  /** The part in use of an item that is already picked, and how to change it. */
+  partOf?: (m: MediaResult) => MediaTrim | undefined;
+  onPart?: (m: MediaResult) => void;
+  isFavourite?: (m: MediaResult) => boolean;
+  onFavourite?: (m: MediaResult) => void;
+};
+
+export function MediaGrid({
+  items,
+  isSelected,
+  onPick,
+  orderOf,
+  actionLabel,
+  actionDisabled,
+  onAddAgain,
+  partOf,
+  onPart,
+  isFavourite,
+  onFavourite,
+}: MediaGridProps) {
   const { t } = useTranslation();
-  const { lang } = useEditor();
   const [previewing, setPreviewing] = useState<MediaResult>();
+  const [hoverKey, setHoverKey] = useState<string>();
   const label = actionLabel ?? ((_m: MediaResult, selected: boolean) => (selected ? t("selectedBackground") : t("useBackground")));
 
   return (
     <div className="media-grid">
-      {items.map((m, i) => {
-        const on = isSelected(m);
-        const order = orderOf?.(m);
-        return (
-          <div key={keyOf(m)} className={`media-tile${on ? " on" : ""}${m.checked === false ? " unchecked" : ""}`}>
-            <button
-              type="button"
-              className="media-tile-select"
-              title={m.attribution}
-              aria-pressed={on}
-              onClick={() => onPick(m)}
-            >
-              {m.previewUrl !== undefined || m.type !== "video" ? (
-                <img src={m.previewUrl ?? m.url} alt={m.attribution ?? ""} loading="lazy" />
-              ) : (
-                <video src={m.url} preload="metadata" muted playsInline />
-              )}
-              {order !== undefined ? (
-                <span className="tick tick-num">{order}</span>
-              ) : on ? (
-                <span className="tick">
-                  <Icon name="check" size={14} />
-                </span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              className="media-preview-btn"
-              aria-label={`${t("previewMedia")}: ${m.attribution ?? localDigits(i + 1, lang)}`}
-              title={t("previewMedia")}
-              onClick={() => setPreviewing(m)}
-            >
-              <Icon name={m.type === "video" ? "play" : "expand"} size={14} />
-            </button>
-          </div>
-        );
-      })}
+      {items.map((m, i) => (
+        <MediaTile
+          key={keyOf(m)}
+          m={m}
+          index={i}
+          on={isSelected(m)}
+          order={orderOf?.(m)}
+          favourite={isFavourite?.(m)}
+          hovering={hoverKey === keyOf(m)}
+          onHover={setHoverKey}
+          onPick={() => {
+            if (!actionDisabled?.(m, isSelected(m))) onPick(m);
+          }}
+          onPreview={() => setPreviewing(partOf && isSelected(m) ? { ...m, trim: partOf(m) } : m)}
+          onFavourite={onFavourite && isFavourite ? () => onFavourite(m) : undefined}
+        />
+      ))}
       {previewing ? (
         <MediaPreview
           item={previewing}
           action={label(previewing, isSelected(previewing))}
           disabled={actionDisabled?.(previewing, isSelected(previewing)) ?? false}
-          onPick={() => onPick(previewing)}
-          onAddAgain={onAddAgain && isSelected(previewing) ? () => onAddAgain(previewing) : undefined}
+          onPick={(m) => onPick(m)}
+          onPart={onPart && isSelected(previewing) ? onPart : undefined}
+          onAddAgain={onAddAgain && isSelected(previewing) ? (m) => onAddAgain(m) : undefined}
+          favourite={isFavourite ? isFavourite(previewing) : undefined}
+          onFavourite={onFavourite ? (m) => onFavourite(m) : undefined}
           onClose={() => setPreviewing(undefined)}
         />
       ) : null}
     </div>
+  );
+}
+
+/** Shows only the favourites of the current kind while pressed. */
+export function FavouritesButton({ library }: { library: BackgroundLibrary }) {
+  const { t } = useTranslation();
+  const { lang } = useEditor();
+  const { favourites, filter, setFilter, query } = library;
+  if (query) return null;
+  const on = filter === "favourites";
+  return (
+    <button
+      type="button"
+      className="btn btn-quiet fav-filter"
+      aria-pressed={on}
+      aria-label={`${t("favourites")} (${localDigits(favourites.length, lang)})`}
+      title={t("favourites")}
+      onClick={() => setFilter(on ? "all" : "favourites")}
+    >
+      <Icon name="heart" size={18} />
+      {localDigits(favourites.length, lang)}
+    </button>
+  );
+}
+
+/** The browse list: All (recent picks, then the library) or Favourites, or only the results of a stock search. */
+export function MediaSections({ library, ...grid }: { library: BackgroundLibrary } & Omit<MediaGridProps, "items">) {
+  const { t } = useTranslation();
+  const { lang } = useEditor();
+  const { media, query, favourites, recent, filter, setFilter, mediaDone, searching, loadMore, mediaKind } = library;
+  const searchOn = query !== "";
+  const recentShown = searchOn || filter === "favourites" ? [] : recent.slice(0, 6);
+  const shownIds = new Set(recentShown.map(keyOf));
+  const rest = media.filter((m) => !shownIds.has(keyOf(m)));
+
+  const footer = mediaDone ? (
+    <p className="field-hint">{t("mediaExhausted")}</p>
+  ) : (
+    <button type="button" className="btn btn-quiet load-more" disabled={searching} onClick={() => void loadMore(mediaKind)}>
+      {searching ? t("searching") : t("loadMore")}
+    </button>
+  );
+
+  if (searchOn) {
+    return (
+      <>
+        {media.length ? <MediaGrid items={media} {...grid} /> : null}
+        {media.length ? footer : null}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {filter === "favourites" ? (
+        <>
+          <MediaGrid items={favourites} {...grid} />
+          {favourites.length ? null : <p className="field-hint">{t("favouritesEmpty")}</p>}
+        </>
+      ) : (
+        <>
+          {recentShown.length ? (
+            <>
+              <p className="media-subhead">{t("lastUsed")}</p>
+              <MediaGrid items={recentShown} {...grid} />
+              {rest.length ? <p className="media-subhead">{t("allMedia")}</p> : null}
+            </>
+          ) : null}
+          {rest.length ? <MediaGrid items={rest} {...grid} /> : null}
+          {footer}
+        </>
+      )}
+    </>
   );
 }

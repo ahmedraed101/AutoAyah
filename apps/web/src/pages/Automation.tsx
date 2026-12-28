@@ -21,7 +21,7 @@ import { Field, Segmented } from "../components/controls";
 import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
-import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { FavouritesButton, MediaSections, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { sameMedia } from "../backgroundList";
 import { NeedsDb } from "../components/NeedsDb";
 import { defaultPreset } from "../savedItems";
@@ -407,21 +407,23 @@ function AutomationBody() {
                   { value: "video", label: t("videos") },
                 ]}
               />
+              <FavouritesButton library={library} />
             </div>
-            {library.media.length ? (
-              <MediaGrid
-                items={library.media}
-                isSelected={(m) =>
-                  bgMode === "list" ? list.some((item) => sameMedia(item, m)) : !!single && sameMedia(single, m)
-                }
-                onPick={pickMedia}
-                actionLabel={(_m, on) => (bgMode === "list" ? t(on ? "removeBackground" : "addBackground") : t("useBackground"))}
-                actionDisabled={(_m, on) => bgMode !== "list" && on}
-              />
-            ) : null}
-            <button type="button" className="btn btn-quiet btn-sm" disabled={library.searching} onClick={() => void library.loadMore()}>
-              {library.searching ? t("searching") : t("loadMore")}
-            </button>
+            <MediaSections
+              library={library}
+              isSelected={(m) => (bgMode === "list" ? list.some((item) => sameMedia(item, m)) : !!single && sameMedia(single, m))}
+              onPick={pickMedia}
+              partOf={(m) => (bgMode === "list" ? list.find((item) => sameMedia(item, m)) : single)?.trim}
+              onPart={(m) => {
+                if (bgMode === "list") setList((prev) => prev.map((item) => (sameMedia(item, m) ? m : item)));
+                else setSingle(m);
+                library.rememberPart(m);
+              }}
+              actionLabel={(_m, on) => (bgMode === "list" ? t(on ? "removeBackground" : "addBackground") : t("useBackground"))}
+              actionDisabled={(_m, on) => bgMode !== "list" && on}
+              isFavourite={library.isFavourite}
+              onFavourite={library.toggleFavourite}
+            />
             {library.mediaNote ? <p className="notice warn">{library.mediaNote}</p> : null}
           </>
         ) : null}
