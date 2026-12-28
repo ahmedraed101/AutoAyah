@@ -143,3 +143,12 @@ export function downloadName(title: string, outputUrl: string) {
 export function downloadHref(outputUrl: string, name: string) {
   return `${outputUrl}?download=${encodeURIComponent(name)}`;
 }
+
+/** Download name for a thumbnail: the caption title as a .jpg. */
+export const thumbnailName = (title: string) => downloadName(title, ".jpg");
+
+/** Link to a finished video's full-size frame as a download; `at` picks the second, else the first ayah. */
+export function thumbnailHref(jobId: string, title: string, at?: number) {
+  const seek = typeof at === "number" ? `&at=${at}` : "";
+  return `/api/jobs/${jobId}/thumbnail?download=${encodeURIComponent(thumbnailName(title))}${seek}`;
+}

@@ -74,6 +74,17 @@ export function openApiSpec(publicUrl: string) {
       "/api/jobs/{id}/cancel": { post: { summary: "Cancel job", parameters: idParam, responses: jobResponse } },
       "/api/jobs/{id}/retry": { post: { summary: "Retry failed or cancelled job", parameters: idParam, responses: jobResponse } },
       "/api/jobs/{id}/events": { get: { summary: "SSE job progress", parameters: idParam, responses: { "200": { description: "text/event-stream of Job" } } } },
+      "/api/jobs/{id}/thumbnail": {
+        get: {
+          summary: "Full-size JPEG of a finished MP4 or WebM at ?at= seconds (the first ayah by default); ?download= saves it under that name",
+          parameters: [
+            ...idParam,
+            { name: "at", in: "query", required: false, schema: { type: "number" } },
+            { name: "download", in: "query", required: false, schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "image/jpeg" }, "404": { description: "Job is not a finished video" }, "500": { description: "The frame could not be made" } },
+        },
+      },
       "/api/media/search": {
         post: {
           summary: "Search stock media with people filtered out",

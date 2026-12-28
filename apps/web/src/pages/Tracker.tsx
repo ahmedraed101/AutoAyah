@@ -5,6 +5,7 @@ import { VideoConfigSchema, type Series, type SeriesUnitView } from "@autoayah/c
 import { api } from "../api";
 import { downloadHref, downloadName, useCaption } from "../caption";
 import { CaptionCopy } from "../components/Caption";
+import { ThumbnailDownload } from "../components/ThumbnailDownload";
 import { thumbUrl } from "../components/VideoThumb";
 import { askConfirm } from "../components/Feedback";
 import { Icon } from "../components/Icon";
@@ -320,6 +321,7 @@ function UnitPanel({
             {t("download")}
           </a>
         ) : null}
+        {unit.job ? <ThumbnailDownload job={unit.job} label /> : null}
         {unit.status === "done" && unit.job?.outputUrl && /\.(mp4|webm)$/.test(unit.job.outputUrl) ? (
           <PublishToYouTube
             job={unit.job}

@@ -20,6 +20,7 @@ Default: http://localhost:3737
   (active = queued or rendering, and returns all of them unless limit is set)
 - GET /api/jobs/:id
 - GET /api/jobs/:id/events — SSE progress
+- GET /api/jobs/:id/thumbnail — full-size JPEG of a finished video at ?at= seconds (default: first ayah); ?download=<name> saves it
 - POST /api/jobs/:id/cancel | /api/jobs/:id/retry, DELETE /api/jobs/:id
 - GET/POST /api/series, GET/PUT/DELETE /api/series/:id — a named automation (one video per surah, juz, hizb, rub, page, manzil, or chunk of ayat)
 - GET /api/series/:id/units — each unit's render status and where it was uploaded

@@ -6,6 +6,7 @@ import type { Job } from "@autoayah/core";
 import { api, thumbnailUrl } from "../api";
 import { useCaption } from "../caption";
 import { Icon } from "./Icon";
+import { ThumbnailDownload } from "./ThumbnailDownload";
 import { useEditor } from "../store";
 import { noteThumbnailFixed, startUpload, useUploadState } from "../youtubeUploads";
 
@@ -259,6 +260,9 @@ export function PublishToYouTube({ job, onDone, youtubeUrl }: { job: Job; onDone
                         <Icon name="plus" size={13} />2s
                       </button>
                       <span className="yt-at">{at == null ? "…" : `${at.toFixed(2)}s`}</span>
+                    </div>
+                    <div className="btn-row">
+                      <ThumbnailDownload job={job} label at={at} />
                     </div>
                     <div className="yt-meta">
                       <strong className="yt-title" dir="auto">

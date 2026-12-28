@@ -12,6 +12,7 @@ import { NeedsDb } from "../components/NeedsDb";
 import { PublishToYouTube } from "../components/PublishToYouTube";
 import { Empty, SurahLabel } from "../components/SurahLabel";
 import { UploadTicks } from "../components/UploadTicks";
+import { ThumbnailDownload } from "../components/ThumbnailDownload";
 import { VideoThumb } from "../components/VideoThumb";
 import { matchesQuery, useSearchTexts } from "../search";
 import { useSurahs } from "../surahs";
@@ -315,6 +316,7 @@ function PubRow({ row, selected, onToggle, onDone }: { row: Row; selected: boole
             <span className="label-wide">{t("download")}</span>
           </a>
         ) : null}
+        <ThumbnailDownload job={row.job} />
         {/\.(mp4|webm)$/.test(url) ? (
           <PublishToYouTube
             job={row.job}
