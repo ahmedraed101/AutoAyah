@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Type check and build
+        run: pnpm build
+      - name: Test
+        run: pnpm -r --no-bail test
+
+  docker:
+    name: Docker image starts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: autoayah:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it as docker compose does
+        run: docker run -d --name autoayah -p 3737:3737 --env-file .env.example -e DATA_DIR=/app/data autoayah:ci
+      - name: Check the API and the page
+        run: |
+          curl -sSf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:3737/api/health
+          curl -sSf http://localhost:3737/api/health
+          curl -sSf http://localhost:3737/ | grep -q '<div id="root">'
+      - name: Check the tools that render videos
+        run: |
+          docker exec autoayah ffmpeg -version | head -1
+          docker exec -w /app/apps/server autoayah node -e "require('@remotion/renderer').ensureBrowser().then((b) => console.log(b.type, b.path))"
+      - name: Server log
+        if: always()
+        run: docker logs autoayah
