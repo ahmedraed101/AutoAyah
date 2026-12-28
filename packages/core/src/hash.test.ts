@@ -59,3 +59,45 @@ describe("hashConfig", () => {
     expect(hashConfig(played)).not.toBe(hashConfig(plain));
   });
 });
+
+describe("hashConfig for word highlight and phrases", () => {
+  const cfg = (o: Partial<Record<string, unknown>>) =>
+    ({
+      surah: 1,
+      from: 1,
+      to: 7,
+      reciter: "Alafasy_128kbps",
+      mode: "wordHighlight",
+      aspectRatio: "9:16",
+      translation: null,
+      timing: { mode: "continuous" },
+      style: {},
+      audio: {},
+      backgrounds: [],
+      ...o,
+    }) as unknown as VideoConfig;
+
+  it("changes a word-highlight range that holds a quarter-marked ayah", () => {
+    expect(hashConfig(cfg({ surah: 2, from: 26, to: 26 }))).not.toBe("90577f5c5d089ddf");
+    expect(hashConfig(cfg({ surah: 2, from: 26, to: 26 }))).not.toBe(hashConfig(cfg({ surah: 2, from: 27, to: 27 })));
+  });
+
+  it("keeps the hash of a word-highlight range without a quarter-marked ayah", () => {
+    expect(hashConfig(cfg({}))).toBe("0b1508f61f6751eb");
+    expect(hashConfig(cfg({ surah: 2, from: 1, to: 25 }))).toBe("36fc4fe4dd028918");
+  });
+
+  it("keeps the hash of ayah mode on a quarter-marked ayah", () => {
+    expect(hashConfig(cfg({ surah: 2, from: 26, to: 26, mode: "ayah" }))).toBe("a7c2e1f9852c0797");
+  });
+
+  it("hashes a phrases config with a tafsir as the same config with no tafsir", () => {
+    const withTafsir = hashConfig(cfg({ mode: "phrases", tafsir: "ar.muyassar" }));
+    expect(withTafsir).toBe(hashConfig(cfg({ mode: "phrases", tafsir: null })));
+    expect(withTafsir).toBe("5bbc6dbaed094af4");
+  });
+
+  it("keeps the tafsir in the hash of other modes", () => {
+    expect(hashConfig(cfg({ mode: "ayahTafsir", tafsir: "ar.muyassar" }))).not.toBe(hashConfig(cfg({ mode: "ayahTafsir", tafsir: null })));
+  });
+});

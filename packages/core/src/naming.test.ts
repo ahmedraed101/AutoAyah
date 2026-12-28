@@ -40,3 +40,12 @@ describe("renderFileName", () => {
     expect(projectName(a)).toBe(projectName(b));
   });
 });
+
+describe("projectName for phrases", () => {
+  it("uses notafsir in place of a tafsir", () => {
+    const phrases = VideoConfigSchema.parse({ ...base, mode: "phrases", tafsir: "ar.muyassar" });
+    const none = VideoConfigSchema.parse({ ...base, mode: "phrases", tafsir: null });
+    expect(projectName(phrases)).toMatch(/_phrases_9x16_notafsir_/);
+    expect(projectName(phrases)).toBe(projectName(none));
+  });
+});

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,6 +28,7 @@ function setup() {
 }
 
 type Seg = { type: "image" | "video"; media: MediaRef };
+const savedCount = (db: Db) => db.listSavedMedia("image").length + db.listSavedMedia("video").length;
 
 const photo = (id: string, extra: Partial<MediaRef> = {}): Seg => ({
   type: "image",
@@ -81,7 +82,7 @@ describe("saved media", () => {
     const { favourites, recent } = await library.saved("image");
     expect(favourites).toEqual([]);
     expect(recent.map((i) => [i.id, i.favourite])).toEqual([["y", false]]);
-    expect(db.countSavedMedia()).toBe(1);
+    expect(savedCount(db)).toBe(1);
   });
 
   it("leaves out an upload whose file is gone", async () => {
@@ -122,33 +123,63 @@ describe("saved media", () => {
     for (let i = 0; i < 70; i++) library.markUsed(photo(`p${i}`));
     const { favourites, recent } = await library.saved("image");
     expect(favourites.map((i) => i.id)).toEqual(["fav"]);
-    expect(db.countSavedMedia()).toBe(61);
+    expect(savedCount(db)).toBe(61);
     expect(recent).toHaveLength(24);
     expect(recent[0]!.id).toBe("p69");
   });
 
   it("seeds from past jobs once, the newest use winning", async () => {
     const { library, db } = setup();
-    library.seedSaved([
+    library.seedSaved(() => [
       { config: configOf("old"), at: "2026-01-01T00:00:00.000Z" },
       { config: configOf("mid"), at: "2026-02-01T00:00:00.000Z" },
       { config: configOf("old"), at: "2026-03-01T00:00:00.000Z" },
     ]);
     expect((await library.saved("image")).recent.map((i) => i.id)).toEqual(["old", "mid"]);
 
-    library.seedSaved([{ config: configOf("again"), at: "2026-04-01T00:00:00.000Z" }]);
-    expect(db.countSavedMedia()).toBe(2);
+    library.seedSaved(() => [{ config: configOf("again"), at: "2026-04-01T00:00:00.000Z" }]);
+    expect(savedCount(db)).toBe(2);
 
     db.deleteSavedMedia("pexels:image:old");
     db.deleteSavedMedia("pexels:image:mid");
-    library.seedSaved([{ config: configOf("later"), at: "2026-05-01T00:00:00.000Z" }]);
-    expect(db.countSavedMedia()).toBe(0);
+    library.seedSaved(() => [{ config: configOf("later"), at: "2026-05-01T00:00:00.000Z" }]);
+    expect(savedCount(db)).toBe(0);
+  });
+
+  it("stores nothing when a record fails half-way, and a later call seeds fully", async () => {
+    const { library, db } = setup();
+    const jobs = () => [
+      { config: configOf("a"), at: "2026-01-01T00:00:00.000Z" },
+      { config: configOf("b"), at: "2026-02-01T00:00:00.000Z" },
+    ];
+    const real = db.putSavedMedia.bind(db);
+    let writes = 0;
+    const spy = vi.spyOn(db, "putSavedMedia").mockImplementation((row) => {
+      if (++writes === 2) throw new Error("disk full");
+      real(row);
+    });
+    expect(() => library.seedSaved(jobs)).toThrow("disk full");
+    spy.mockRestore();
+    expect(savedCount(db)).toBe(0);
+    expect(db.getCursor("saved:seeded")).toBeUndefined();
+
+    library.seedSaved(jobs);
+    expect((await library.saved("image")).recent.map((i) => i.id)).toEqual(["b", "a"]);
+    expect(db.getCursor("saved:seeded")).toBeDefined();
+  });
+
+  it("never calls the loader once seeded", () => {
+    const { library } = setup();
+    library.seedSaved(() => [{ config: configOf("a"), at: "2026-01-01T00:00:00.000Z" }]);
+    const load = vi.fn(() => [] as { config: VideoConfig; at: string }[]);
+    library.seedSaved(load);
+    expect(load).not.toHaveBeenCalled();
   });
 
   it("keeps saved media when the found list is cleared", () => {
     const { library, db } = setup();
     library.markUsed(photo("k"));
     library.forget();
-    expect(db.countSavedMedia()).toBe(1);
+    expect(savedCount(db)).toBe(1);
   });
 });

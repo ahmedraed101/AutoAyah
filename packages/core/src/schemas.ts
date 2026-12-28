@@ -39,10 +39,13 @@ export const MediaUrlSchema = z
   .string()
   .refine((u) => /^https?:\/\//i.test(u) || /^\/(?!\/)/.test(u), "Must be an http(s) URL or a /path on this server");
 
+/** A video part must last a second; the tolerance lets parts such as 0.4–1.4 through, whose floating-point length is just under 1. */
+export const longEnoughPart = (start: number, end: number) => end - start >= 1 - 1e-6;
+
 /** The stretch of a video to use, in seconds of the file; it repeats when the background is on screen for longer. */
 export const MediaTrimSchema = z
   .object({ start: z.number().min(0), end: z.number().positive() })
-  .refine((t) => t.end - t.start >= 1, "A video part must be at least one second long");
+  .refine((t) => longEnoughPart(t.start, t.end), "A video part must be at least one second long");
 export type MediaTrim = z.infer<typeof MediaTrimSchema>;
 
 export const MediaRefSchema = z.object({
@@ -63,7 +66,7 @@ export const MediaRefSchema = z.object({
 export function usedSeconds(media: { duration?: number; trim?: MediaTrim } | undefined): number | undefined {
   if (!media?.trim) return media?.duration;
   const end = Math.min(media.trim.end, media.duration ?? Infinity);
-  return end - media.trim.start >= 1 ? end - media.trim.start : media.duration;
+  return longEnoughPart(media.trim.start, end) ? end - media.trim.start : media.duration;
 }
 
 const AyahKeySchema = z.string().regex(/^\d{1,3}:\d{1,3}$/);

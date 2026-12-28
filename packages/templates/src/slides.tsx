@@ -1177,6 +1177,10 @@ export function MushafPageSlide(props: SlideProps) {
   );
 }
 
+/** The Basmalah shows above the first phrase of an ayah, except on the Basmalah slide itself. */
+export const showsPhraseBasmala = (basmala: string | undefined, phraseIndex: number, basmalaIntro: boolean | undefined) =>
+  Boolean(basmala) && phraseIndex === 0 && !basmalaIntro;
+
 /** Phrases mode: one phrase on a bare background, with its translation and the watermark. */
 export function PhraseSlide({
   phraseIndex,
@@ -1184,7 +1188,7 @@ export function PhraseSlide({
   textStyle,
   ...props
 }: SlideProps & { phraseIndex: number; overBackground: "dark" | "light"; textStyle?: CSSProperties }) {
-  const { slide, style, width, height } = props;
+  const { slide, style, width, height, basmala } = props;
   const u = Math.min(width, height) / 1080;
   const phrase: PhraseSpan = slide.phrases?.[phraseIndex] ?? {
     text: slide.ayah.text,
@@ -1206,7 +1210,13 @@ export function PhraseSlide({
   const base = style.fontSize * u;
   const oneLine = inner / (chars * MUSHAF_CHAR_EM);
   const start = oneLine >= base * 0.72 ? Math.min(base, oneLine) : base;
-  const size = fitFontSize(chars, inner, height * 0.42, start, 1.9, MUSHAF_CHAR_EM);
+  const showBasmala = showsPhraseBasmala(basmala, phraseIndex, slide.ayah.basmalaIntro);
+  const fullSize = fitFontSize(chars, inner, height * 0.42, start, 1.9, MUSHAF_CHAR_EM);
+  // The Basmalah takes its share of the height first; the phrase is fitted into what is left.
+  const basmalaChars = showBasmala && basmala ? basmala.replace(/\p{M}/gu, "").length : 0;
+  const basmalaSize = showBasmala ? Math.min(fullSize * 0.8, inner / (basmalaChars * MUSHAF_CHAR_EM)) : 0;
+  const basmalaLine = showBasmala ? basmalaSize * 1.8 + 12 * u : 0;
+  const size = showBasmala ? fitFontSize(chars, inner, height * 0.42 - basmalaLine, start, 1.9, MUSHAF_CHAR_EM) : fullSize;
 
   const translation = phrase.translation;
   const tSize = translation
@@ -1227,6 +1237,15 @@ export function PhraseSlide({
           ...textStyle,
         }}
       >
+        {showBasmala ? (
+          <div
+            dir="rtl"
+            lang="ar"
+            style={{ fontFamily: QURAN_FONT, fontSize: basmalaSize, lineHeight: 1.8, color, textShadow: shadow, textAlign: "center", marginBottom: 12 * u }}
+          >
+            {basmala}
+          </div>
+        ) : null}
         <div
           dir="rtl"
           lang="ar"

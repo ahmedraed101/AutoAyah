@@ -1,10 +1,9 @@
 import { useTranslation } from "react-i18next";
 import type { MediaTrim } from "@autoayah/core";
-import { clampTrim, clockText, firstSeconds, trimOrWhole, trimText } from "../backgroundList";
+import { TRIM_STEP, clampTrim, firstSeconds, snapToEnd, snapToStart, tenthsText, trimOrWhole, trimText } from "../backgroundList";
 import { localDigits } from "../surahs";
 import "../background.css";
 
-const STEP = 0.1;
 const FIRST_OPTIONS = [5, 10, 15];
 
 /** Picks the stretch of a video to use. Undefined means the whole clip. */
@@ -33,15 +32,13 @@ export function PartPicker({
   const at = (x: number) => `calc(20px + (100% - 40px) * ${share(x)})`;
 
   const set = (next: MediaTrim) => onChange(trimOrWhole(next, duration));
-  // The last grid step below the end is the end itself, so a drag to the end reads as the whole clip.
-  const snap = (v: number) => (v >= duration - STEP ? duration : v);
   const setStart = (v: number) => {
-    const s = Math.min(v <= STEP ? 0 : v, end - 1);
+    const s = Math.min(snapToStart(v), end - 1);
     set({ start: s, end });
     onSeek(s);
   };
   const setEnd = (v: number) => {
-    const e = Math.max(snap(v), start + 1);
+    const e = Math.max(snapToEnd(v, duration), start + 1);
     set({ start, end: e });
     onSeek(Math.max(start, e - 1));
   };
@@ -58,10 +55,10 @@ export function PartPicker({
         <input
           type="range"
           aria-label={t("partStart")}
-          aria-valuetext={clockText(start, lang)}
+          aria-valuetext={tenthsText(start, lang)}
           min={0}
           max={duration}
-          step={STEP}
+          step={TRIM_STEP}
           value={start}
           style={{ zIndex: start > duration / 2 ? 2 : 1 }}
           onChange={(e) => setStart(Number(e.target.value))}
@@ -69,10 +66,10 @@ export function PartPicker({
         <input
           type="range"
           aria-label={t("partEnd")}
-          aria-valuetext={clockText(end, lang)}
+          aria-valuetext={tenthsText(end, lang)}
           min={0}
           max={duration}
-          step={STEP}
+          step={TRIM_STEP}
           value={Math.min(end, duration)}
           style={{ zIndex: start > duration / 2 ? 1 : 2 }}
           onChange={(e) => setEnd(Number(e.target.value))}

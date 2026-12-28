@@ -21,7 +21,7 @@ import { Field, Segmented } from "../components/controls";
 import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
-import { FavouritesButton, MediaSections, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { FavouritesButton, MediaSections, UploadHint, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { sameMedia } from "../backgroundList";
 import { NeedsDb } from "../components/NeedsDb";
 import { defaultPreset } from "../savedItems";
@@ -385,17 +385,18 @@ function AutomationBody() {
         {bgMode === "single" || bgMode === "list" ? (
           <>
             <div className="btn-row">
-              <label className="btn btn-quiet btn-sm">
+              <label className="btn btn-quiet btn-sm" aria-disabled={library.uploading ? true : undefined}>
                 <Icon name="upload" size={16} />
                 {t("upload")}
                 <input
                   type="file"
                   accept="image/*,video/*"
                   hidden
+                  disabled={!!library.uploading}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
-                    if (file) void library.upload(file).then(pickMedia).catch((err: Error) => setError(err.message));
+                    if (file) void library.uploadAll([file], pickMedia).then((failure) => failure && setError(failure.message));
                   }}
                 />
               </label>
@@ -409,6 +410,7 @@ function AutomationBody() {
               />
               <FavouritesButton library={library} />
             </div>
+            <UploadHint uploading={library.uploading} />
             <MediaSections
               library={library}
               isSelected={(m) => (bgMode === "list" ? list.some((item) => sameMedia(item, m)) : !!single && sameMedia(single, m))}

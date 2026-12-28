@@ -87,7 +87,7 @@ export class MediaLibrary {
     this.db.clearLibraryMedia();
   }
 
-  /** Records that a render uses this background. */
+  /** Records that a background was picked (added to a video). */
   markUsed(seg: Pick<Segment, "type" | "media">) {
     if (!savable(seg)) return;
     this.record(seg, this.stamp());
@@ -136,16 +136,21 @@ export class MediaLibrary {
     return { favourites, recent };
   }
 
-  /** For libraries that predate saved media: marks their photo and video backgrounds as used, at the time of their job. */
-  seedSaved(configs: { config: VideoConfig; at: string }[]) {
-    if (this.db.countSavedMedia() > 0 || this.db.getCursor(SEEDED_KEY)) return;
-    const oldestFirst = [...configs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    for (const { config, at } of oldestFirst) {
-      for (const seg of config.backgrounds) if (savable(seg)) this.record(seg, at);
-    }
-    this.prune("image");
-    this.prune("video");
-    this.db.setCursor({ key: SEEDED_KEY, next_page: 0, done: 1 });
+  /**
+   * For libraries that predate saved media: marks their photo and video backgrounds as used, at the time of their job.
+   * Runs once; `load` is only called until then, and a failed run stores nothing so the next start tries again.
+   */
+  seedSaved(load: () => { config: VideoConfig; at: string }[]) {
+    if (this.db.getCursor(SEEDED_KEY)) return;
+    const oldestFirst = [...load()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    this.db.transaction(() => {
+      for (const { config, at } of oldestFirst) {
+        for (const seg of config.backgrounds) if (savable(seg)) this.record(seg, at);
+      }
+      this.prune("image");
+      this.prune("video");
+      this.db.setCursor({ key: SEEDED_KEY, next_page: 0, done: 1 });
+    });
   }
 
   private record(seg: SavedSeg, usedAt: string) {

@@ -19,7 +19,9 @@ function facts(raw: VideoConfig, catalog: Catalog, t: TFunction, lang: string): 
     { key: "mode", text: t(c.mode), title: t("mode") },
     { key: "aspect", text: c.aspectRatio, title: t("aspect") },
     { key: "reciter", text: entryName(catalog.reciters, c.reciter, lang), title: t("reciter") },
-    { key: "tafsir", text: c.tafsir ? entryName(catalog.tafsirs, c.tafsir, lang) : `${t("tafsir")}: ${t("none")}`, title: t("tafsir") },
+    ...(c.mode === "phrases"
+      ? []
+      : [{ key: "tafsir", text: c.tafsir ? entryName(catalog.tafsirs, c.tafsir, lang) : `${t("tafsir")}: ${t("none")}`, title: t("tafsir") }]),
     ...(c.translation
       ? [{ key: "translation", text: entryName(catalog.translations, c.translation, lang), title: t("translation") }]
       : []),

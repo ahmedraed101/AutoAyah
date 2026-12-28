@@ -77,7 +77,7 @@ const cache = createFsCache(env.dataDir);
 const mediaLibrary = new MediaLibrary(db, cache, path.join(env.dataDir, "uploads"));
 // Hosted mode keeps saved media in the browser, so the server does not collect visitors' media.
 if (env.APP_MODE === "self_hosted") {
-  mediaLibrary.seedSaved(
+  mediaLibrary.seedSaved(() =>
     db.listJobs().flatMap((job) => {
       try {
         const parsed = VideoConfigSchema.safeParse(JSON.parse(job.config_json));

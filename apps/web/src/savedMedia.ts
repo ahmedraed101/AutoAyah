@@ -19,9 +19,10 @@ export const USED_LIMIT = 60;
 /** A photo and a video can share a provider id, so the type is part of the identity. */
 export const savedId = (m: { provider: string; type: string; id: string }) => `${m.provider}:${m.type}:${m.id}`;
 
-/** The item as stored: no bookkeeping keys and no trim. */
+/** The item as stored: no bookkeeping keys, no trim, and no server preview the server may have cleared. */
 const storedItem = (m: MediaResult): MediaResult => {
   const { checked: _checked, favourite: _favourite, trim: _trim, ...rest } = m as MediaResult & { favourite?: boolean };
+  if (rest.previewUrl?.startsWith("/media/previews/")) delete rest.previewUrl;
   return rest;
 };
 

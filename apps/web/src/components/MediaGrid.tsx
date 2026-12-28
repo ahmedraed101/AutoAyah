@@ -78,7 +78,13 @@ export function useBackgroundLibrary(active: boolean) {
   const searchPage = useRef(1);
   const searchPortrait = useRef(false);
   const [saved, setSaved] = useState<SavedState>({ image: noSaved, video: noSaved });
+  /** The lists as last loaded or changed, readable without waiting for a render. */
+  const latestSaved = useRef<SavedState>(saved);
+  /** Whether the lists were loaded at least once; until then a favourite is not toggled blind. */
+  const savedLoaded = useRef(false);
+  const [savedFailed, setSavedFailed] = useState(false);
   const [filter, setFilter] = useState<"all" | "favourites">("all");
+  const [uploading, setUploading] = useState<{ done: number; total: number }>();
 
   const browserKeys = async () => (appConfig?.storageMode === "browser" ? await browserStore.getKeys() : undefined);
 
@@ -144,12 +150,23 @@ export function useBackgroundLibrary(active: boolean) {
     await runSearch(mediaKind, q, portrait, 1);
   };
 
-  const loadSavedLists = async () => {
+  /** Sets the lists on screen and in `latestSaved` together. */
+  const commitSaved = (next: SavedState) => {
+    latestSaved.current = next;
+    setSaved(next);
+  };
+
+  /** Returns whether the lists loaded; without them the library still works, but favourites and recent picks do not show. */
+  const loadSavedLists = async (): Promise<boolean> => {
     try {
       const [image, video] = await Promise.all([loadSaved("image", appConfig?.storageMode), loadSaved("video", appConfig?.storageMode)]);
-      setSaved({ image, video });
+      commitSaved({ image, video });
+      savedLoaded.current = true;
+      setSavedFailed(false);
+      return true;
     } catch {
-      // Without the saved lists the library still works.
+      setSavedFailed(true);
+      return false;
     }
   };
 
@@ -199,12 +216,39 @@ export function useBackgroundLibrary(active: boolean) {
     return added;
   };
 
+  /** Uploads one after another, passing each to `onAdded` as it finishes. A failed file is skipped; the last error is returned. */
+  const uploadAll = async (files: File[], onAdded: (m: MediaResult) => void): Promise<Error | undefined> => {
+    let failure: Error | undefined;
+    try {
+      for (const [i, file] of files.entries()) {
+        setUploading({ done: i, total: files.length });
+        try {
+          onAdded(await upload(file));
+        } catch (err) {
+          failure = err as Error;
+        }
+      }
+    } finally {
+      setUploading(undefined);
+    }
+    return failure;
+  };
+
   const isFavourite = (m: MediaResult) => saved[m.type].favourites.some((f) => savedId(f) === savedId(m));
 
-  /** Updates the screen at once; a failed save loads the lists as they are stored. */
-  const toggleFavourite = (m: MediaResult) => {
-    const on = !isFavourite(m);
-    setSaved((prev) => ({ ...prev, [m.type]: withFavourite(prev[m.type], m, on) }));
+  /** Updates the screen at once; a failed save loads the lists as they are stored. If the lists never loaded, they load first, so an unknown favourite is never overwritten. */
+  const toggleFavourite = async (m: MediaResult) => {
+    const wasLoaded = savedLoaded.current;
+    if (!wasLoaded && !(await loadSavedLists())) {
+      showToast(t("savedFailed"), { error: true });
+      return;
+    }
+    const current = latestSaved.current[m.type];
+    const already = current.favourites.some((f) => savedId(f) === savedId(m));
+    // Loaded just now and already a favourite: the heart now shows it, so the press stops here.
+    if (!wasLoaded && already) return;
+    const on = !already;
+    commitSaved({ ...latestSaved.current, [m.type]: withFavourite(current, m, on) });
     setFavourite(m, on, appConfig?.storageMode).catch((err: Error) => {
       void loadSavedLists();
       showToast(err.message, { error: true });
@@ -215,11 +259,9 @@ export function useBackgroundLibrary(active: boolean) {
   const rememberPart = (m: MediaResult) => {
     if (!isFavourite(m)) return;
     const id = savedId(m);
-    setSaved((prev) => {
-      const view = prev[m.type];
-      const update = (list: SavedView["recent"]) => list.map((f) => (savedId(f) === id ? { ...f, trim: m.trim } : f));
-      return { ...prev, [m.type]: { favourites: update(view.favourites), recent: update(view.recent) } };
-    });
+    const view = latestSaved.current[m.type];
+    const update = (list: SavedView["recent"]) => list.map((f) => (savedId(f) === id ? { ...f, trim: m.trim } : f));
+    commitSaved({ ...latestSaved.current, [m.type]: { favourites: update(view.favourites), recent: update(view.recent) } });
     setFavourite(m, true, appConfig?.storageMode).catch((err: Error) => {
       void loadSavedLists();
       showToast(err.message, { error: true });
@@ -236,7 +278,8 @@ export function useBackgroundLibrary(active: boolean) {
     query,
     search,
     loadMore,
-    upload,
+    uploading,
+    uploadAll,
     filter,
     setFilter,
     favourites: saved[mediaKind].favourites,
@@ -244,6 +287,7 @@ export function useBackgroundLibrary(active: boolean) {
     isFavourite,
     toggleFavourite,
     rememberPart,
+    savedFailed,
     refreshSaved: loadSavedLists,
   };
 }
@@ -442,11 +486,25 @@ export function FavouritesButton({ library }: { library: BackgroundLibrary }) {
   );
 }
 
+/** The progress of an upload in progress: "Uploading 2 of 5…". Nothing when no upload runs. */
+export function UploadHint({ uploading }: { uploading: BackgroundLibrary["uploading"] }) {
+  const { t } = useTranslation();
+  const { lang } = useEditor();
+  if (!uploading) return null;
+  return (
+    <p className="field-hint" role="status">
+      {uploading.total === 1
+        ? t("uploadingOne")
+        : t("uploadingMany", { n: localDigits(uploading.done + 1, lang), total: localDigits(uploading.total, lang) })}
+    </p>
+  );
+}
+
 /** The browse list: All (recent picks, then the library) or Favourites, or only the results of a stock search. */
 export function MediaSections({ library, ...grid }: { library: BackgroundLibrary } & Omit<MediaGridProps, "items">) {
   const { t } = useTranslation();
   const { lang } = useEditor();
-  const { media, query, favourites, recent, filter, setFilter, mediaDone, searching, loadMore, mediaKind } = library;
+  const { media, query, favourites, recent, filter, setFilter, mediaDone, searching, loadMore, mediaKind, savedFailed, refreshSaved } = library;
   const searchOn = query !== "";
   const recentShown = searchOn || filter === "favourites" ? [] : recent.slice(0, 6);
   const shownIds = new Set(recentShown.map(keyOf));
@@ -463,6 +521,11 @@ export function MediaSections({ library, ...grid }: { library: BackgroundLibrary
   if (searchOn) {
     return (
       <>
+        {searching && !media.length ? (
+          <p className="field-hint" role="status">
+            {t("searching")}
+          </p>
+        ) : null}
         {media.length ? <MediaGrid items={media} {...grid} /> : null}
         {media.length ? footer : null}
       </>
@@ -471,10 +534,18 @@ export function MediaSections({ library, ...grid }: { library: BackgroundLibrary
 
   return (
     <>
+      {savedFailed ? (
+        <div className="notice warn" role="alert">
+          {t("savedFailed")}{" "}
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => void refreshSaved()}>
+            {t("retry")}
+          </button>
+        </div>
+      ) : null}
       {filter === "favourites" ? (
         <>
           <MediaGrid items={favourites} {...grid} />
-          {favourites.length ? null : <p className="field-hint">{t("favouritesEmpty")}</p>}
+          {favourites.length || savedFailed ? null : <p className="field-hint">{t("favouritesEmpty")}</p>}
         </>
       ) : (
         <>

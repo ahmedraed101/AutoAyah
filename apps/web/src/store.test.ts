@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { presetSettings, VideoConfigSchema, type AppConfig, type Project } from "@autoayah/core";
+import { insertBackground, removeBackground } from "./backgroundList";
 
 const DRAFT = "aa-draft";
 
@@ -186,5 +187,38 @@ describe("optional config fields", () => {
     editorStore.getState().updateConfig(() => ({ phrases: { "1:1": { words: [2] } } }));
     editorStore.getState().updateConfig(() => ({ phrases: undefined }));
     expect("phrases" in editorStore.getState().config).toBe(false);
+  });
+});
+
+describe("removing a background and undoing it", () => {
+  it("re-inserting after a save leaves the saved video dirty", async () => {
+    const { editorStore, isDirty } = await openApp();
+    const first = { type: "color" as const, fromAyah: 1, toAyah: 3, color: "#000" };
+    const second = { ...first, color: "#fff" };
+    const now = new Date().toISOString();
+    const project: Project = {
+      id: "p2",
+      name: "Two",
+      title: "Two",
+      createdAt: now,
+      updatedAt: now,
+      config: config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [first, second] }),
+    };
+    editorStore.getState().openProject(project);
+    editorStore.getState().updateConfig((c) => removeBackground(c, 0));
+    editorStore.getState().setProject({ ...editorStore.getState().project!, saved: editorStore.getState().config });
+    expect(isDirty(editorStore.getState())).toBe(false);
+    editorStore.getState().updateConfig((c) => insertBackground(c, 0, first));
+    expect(editorStore.getState().config.backgrounds[0]).toEqual(first);
+    expect(isDirty(editorStore.getState())).toBe(true);
+  });
+
+  it("raises the video key when another video replaces the open one", async () => {
+    const { editorStore } = await openApp();
+    const start = editorStore.getState().videoKey;
+    editorStore.getState().newVideo();
+    expect(editorStore.getState().videoKey).toBe(start + 1);
+    editorStore.getState().setConfig({ surah: 3 });
+    expect(editorStore.getState().videoKey).toBe(start + 1);
   });
 });

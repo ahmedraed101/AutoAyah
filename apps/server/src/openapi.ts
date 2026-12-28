@@ -136,7 +136,7 @@ export function openApiSpec(publicUrl: string) {
       },
       "/api/media/used": {
         post: {
-          summary: "Record that a render uses a background (self-hosted)",
+          summary: "Record that a background was picked, added to a video (self-hosted)",
           requestBody: {
             content: {
               "application/json": {

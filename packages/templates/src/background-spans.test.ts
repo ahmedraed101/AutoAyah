@@ -82,12 +82,12 @@ describe("seconds mode", () => {
     expect(spans[0]!.duration).toBe(60);
   });
 
-  it("leaves a short remainder as its own span when merging would run a 10 s clip past its end", () => {
+  it("shortens the clip's span so the next background gets its two seconds when a short remainder cannot join", () => {
     const timeline = timelineOf([slide(1, 0, 312)], 312);
     const spans = backgroundSpans(propsOf(timeline, configOf([video(10), color("#fff")], { by: "seconds", seconds: 30 })));
     expect(spans.map((s) => [s.backgroundIndex, s.from, s.duration])).toEqual([
-      [0, 0, 282],
-      [1, 282, 30],
+      [0, 0, 252],
+      [1, 252, 60],
     ]);
   });
 
@@ -493,6 +493,7 @@ describe("usedStart", () => {
     expect(usedStart({ duration: 12 })).toBe(0);
     expect(usedStart({ duration: 12, trim: { start: 5, end: 40 } })).toBe(5);
     expect(usedStart({ duration: 12, trim: { start: 5, end: 5.5 } })).toBe(0);
+    expect(usedStart({ duration: 10, trim: { start: 0.4, end: 1.4 } })).toBe(0.4);
   });
 });
 
@@ -536,5 +537,57 @@ describe("trimmed video backgrounds", () => {
     const pinned: BackgroundSegment = { type: "color", fromAyah: 1, toAyah: 1, color: "#777", play: { kind: "ayah", from: "112:2", to: "112:2" } };
     const spans = backgroundSpans(propsOf(timeline, configOf([clip, pinned], { by: "seconds", seconds: 8 })));
     expect(spans[1]).toMatchObject({ backgroundIndex: 0, fadeIn: BACKGROUND_FADE_FRAMES });
+  });
+});
+
+describe("short remainder after a clip", () => {
+  const row = (spans: BackgroundSpan[]) => spans.map((s) => [s.backgroundIndex, s.from, s.duration]);
+
+  it("splits 305 frames of two 10 s clips into 245 and 60 when playing to the end", () => {
+    const timeline = timelineOf([slide(1, 0, 305)], 305);
+    const spans = backgroundSpans(propsOf(timeline, configOf([video(10), color("#fff")], { by: "end", seconds: 4 })));
+    expect(row(spans)).toEqual([
+      [0, 0, 245],
+      [1, 245, 60],
+    ]);
+  });
+
+  it("shortens a first-seconds clip the same way", () => {
+    const timeline = timelineOf([slide(1, 0, 302)], 302);
+    const bgs = [{ ...video(10), play: { kind: "seconds" as const, seconds: 10 } }, color("#fff")];
+    const spans = backgroundSpans(propsOf(timeline, configOf(bgs, { by: "seconds", seconds: 8 })));
+    expect(row(spans)).toEqual([
+      [0, 0, 272],
+      [1, 272, 30],
+    ]);
+  });
+
+  it("lets the span take the whole rest when shortening would leave it under the joining length", () => {
+    const timeline = timelineOf([slide(1, 0, 100)], 100);
+    const spans = backgroundSpans(propsOf(timeline, configOf([video(3), color("#fff")], { by: "end", seconds: 4 })));
+    expect(row(spans)).toEqual([[0, 0, 100]]);
+  });
+
+  it("keeps every span contiguous, not overlapping, with a last span of at least two seconds", () => {
+    const clips = [video(3), color("#fff"), video(10), video(7.3)];
+    const cases: [BackgroundSegment[], "end" | "seconds"][] = [
+      [clips, "end"],
+      [clips, "seconds"],
+    ];
+    for (let total = 100; total <= 2000; total += 7) {
+      for (const [bgs, by] of cases) {
+        const timeline = timelineOf([slide(1, 0, total)], total);
+        const spans = backgroundSpans(propsOf(timeline, configOf(bgs, { by, seconds: 4 })));
+        let cursor = 0;
+        for (const s of spans) {
+          expect(s.from).toBe(cursor);
+          expect(s.duration).toBeGreaterThan(0);
+          cursor += s.duration;
+        }
+        expect(cursor).toBe(total);
+        const last = spans[spans.length - 1]!;
+        expect(last.duration).toBeGreaterThanOrEqual(Math.min(2 * FPS, total));
+      }
+    }
   });
 });

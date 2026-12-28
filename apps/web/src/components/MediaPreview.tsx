@@ -180,11 +180,9 @@ export function MediaPreview({
             </button>
           ) : null}
           <span className="media-preview-gap" />
-          {onRemove ? null : (
-            <button type="button" className="btn btn-quiet" onClick={onClose}>
-              {t("close")}
-            </button>
-          )}
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
+            {t("close")}
+          </button>
           {onAddAgain && !onRemove ? (
             <button
               type="button"

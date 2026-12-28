@@ -26,6 +26,10 @@ describe("usedSeconds", () => {
   it("uses the trimmed part when the duration is unknown", () => {
     expect(usedSeconds({ trim: { start: 2, end: 6 } })).toBe(4);
   });
+
+  it("uses about one second for a one-second part with a fractional start", () => {
+    expect(usedSeconds({ duration: 10, trim: { start: 0.4, end: 1.4 } })).toBeCloseTo(1, 6);
+  });
 });
 
 describe("MediaTrimSchema", () => {
@@ -35,5 +39,14 @@ describe("MediaTrimSchema", () => {
 
   it("refuses a part under one second", () => {
     expect(MediaTrimSchema.safeParse({ start: 3, end: 3.9 }).success).toBe(false);
+  });
+
+  it("accepts a one-second part that starts at a fraction", () => {
+    expect(MediaTrimSchema.safeParse({ start: 0.4, end: 1.4 }).success).toBe(true);
+    expect(MediaTrimSchema.safeParse({ start: 0.9, end: 1.9 }).success).toBe(true);
+  });
+
+  it("refuses a part that starts at zero and is under one second", () => {
+    expect(MediaTrimSchema.safeParse({ start: 0, end: 0.9 }).success).toBe(false);
   });
 });

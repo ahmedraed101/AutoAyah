@@ -8,6 +8,7 @@ import {
   clockText,
   duplicateBackground,
   firstSeconds,
+  insertBackground,
   isCutShort,
   mediaRefFrom,
   setTrim,
@@ -23,6 +24,9 @@ import {
   segmentFrom,
   setPlay,
   setSeveral,
+  snapToEnd,
+  snapToStart,
+  tenthsText,
   trimText,
 } from "./backgroundList";
 
@@ -305,6 +309,43 @@ describe("trim helpers", () => {
   });
 });
 
+describe("part handle snapping", () => {
+  const durations = [12, 12.04, 12.08, 7.3];
+
+  it("lands the end handle on the clip's end from the last grid step", () => {
+    for (const d of durations) {
+      const last = Math.floor(d * 10 + 1e-6) / 10;
+      expect(snapToEnd(last, d)).toBe(d);
+      expect(snapToEnd(last - 0.1, d)).toBeCloseTo(last - 0.1, 9);
+    }
+  });
+
+  it("lands the start handle on zero from the first grid step", () => {
+    expect(snapToStart(0)).toBe(0);
+    expect(snapToStart(0.1)).toBe(0.1);
+    expect(snapToStart(0.04)).toBe(0);
+  });
+
+  it("keeps a part one step short of the whole clip, and not the whole clip", () => {
+    for (const d of durations) {
+      expect(trimOrWhole({ start: 0, end: d - 0.1 }, d)).toEqual({ start: 0, end: Math.round((d - 0.1) * 10) / 10 });
+      expect(trimOrWhole({ start: 0.1, end: d }, d)?.start).toBe(0.1);
+    }
+  });
+
+  it("still turns the whole clip into undefined", () => {
+    for (const d of durations) expect(trimOrWhole({ start: 0, end: d }, d)).toBeUndefined();
+  });
+});
+
+describe("tenthsText", () => {
+  it("shows tenths only where a time is not a whole second", () => {
+    expect(tenthsText(6.5, "en")).toBe("0:06.5");
+    expect(tenthsText(9, "en")).toBe("0:09");
+    expect(tenthsText(6.5, "ar")).toBe("٠:٠٦٫٥");
+  });
+});
+
 describe("isCutShort with a part", () => {
   it("measures the part that is used, not the whole clip", () => {
     const part: BackgroundSegment = {
@@ -337,5 +378,29 @@ describe("setTrim with a learned length", () => {
     });
     expect(setTrim(config({ backgrounds: [clip()] }), 0, undefined, 9).backgrounds?.[0]?.media?.duration).toBe(9);
     expect(setTrim(config({ backgrounds: [clip(12)] }), 0, undefined, 9).backgrounds?.[0]?.media?.duration).toBe(12);
+  });
+});
+
+describe("insertBackground", () => {
+  const a = color("#000");
+  const b = color("#fff");
+
+  it("puts a background back at its index", () => {
+    const list = config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [b] });
+    expect(insertBackground(list, 0, a).backgrounds).toEqual([a, b]);
+  });
+
+  it("clamps an index past the end to the end", () => {
+    const list = config({ backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: [a] });
+    expect(insertBackground(list, 9, b).backgrounds).toEqual([a, b]);
+    expect(insertBackground(list, -3, b).backgrounds).toEqual([b, a]);
+  });
+
+  it("adds nothing when one background is already there and several mode is off", () => {
+    expect(insertBackground(config({ backgrounds: [a] }), 0, b)).toEqual({});
+  });
+
+  it("fills an empty list in single mode", () => {
+    expect(insertBackground(config({ backgrounds: [] }), 0, a).backgrounds).toEqual([a]);
   });
 });

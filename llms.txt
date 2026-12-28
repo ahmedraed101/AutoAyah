@@ -52,6 +52,9 @@ Default: http://localhost:3737
 - POST /api/library/clear — empty the content cache; QUL imports stay
 - POST /api/media/search — { query, kind: "image"|"video", page?, portrait? } → people-free stock results + hasMore
 - GET /api/media/library?kind=image|video — backgrounds found so far (no provider calls)
+- GET /api/media/saved?kind=image|video — favourites and recently used backgrounds (self-hosted; empty in hosted mode)
+- POST /api/media/used — { type, media } records a background picked for a video
+- POST /api/media/favourite — { type, media, on } favourites or unfavourites a background and keeps media.trim
 - POST /api/media/more — { kind } → new backgrounds via rotating scenery keywords; { added, limited, exhausted }
 - POST /api/media/keep — { type, media } → saves the full-size stock file once; renders use the saved copy (managed under Downloads → Backgrounds)
 - GET /openapi.json

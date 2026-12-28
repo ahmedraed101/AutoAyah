@@ -117,6 +117,14 @@ export function removeBackground(config: VideoConfig, index: number): Partial<Vi
   return { backgrounds: config.backgrounds.filter((_, i) => i !== index) };
 }
 
+/** Puts a background back at an index (clamped to the list). Without several mode a second one is not added. */
+export function insertBackground(config: VideoConfig, index: number, segment: BackgroundSegment): Partial<VideoConfig> {
+  if (!config.backgroundChange && config.backgrounds.length) return {};
+  const list = [...config.backgrounds];
+  list.splice(Math.max(0, Math.min(index, list.length)), 0, segment);
+  return { backgrounds: list };
+}
+
 export function setSeveral(config: VideoConfig, on: boolean): Partial<VideoConfig> {
   if (on) return { backgroundChange: { by: "seconds", seconds: 8 }, backgrounds: config.backgrounds.filter(isMediaBackground) };
   return { backgroundChange: undefined, backgrounds: config.backgrounds.slice(0, 1).map(withoutPlay) };
@@ -178,18 +186,32 @@ export function trimOrWhole(trim: MediaTrim | undefined, duration: number): Medi
   return t.start <= 0.05 && t.end >= duration - 0.05 ? undefined : t;
 }
 
+/** The step the part handles move by, in seconds. */
+export const TRIM_STEP = 0.1;
+
+/** A range input cannot land on an exact clip end, so a value within half a step of the last grid step is the end. */
+export function snapToEnd(v: number, duration: number): number {
+  const last = Math.floor(duration / TRIM_STEP + 1e-6) * TRIM_STEP;
+  return v > last - TRIM_STEP / 2 ? duration : v;
+}
+
+/** A value within half a step of zero is the start. */
+export const snapToStart = (v: number): number => (v < TRIM_STEP / 2 ? 0 : v);
+
 /** The first n seconds of a clip, or undefined when that is the whole clip. */
 export const firstSeconds = (n: number, duration: number): MediaTrim | undefined => trimOrWhole({ start: 0, end: n }, duration);
 
-/** The ends of a part, with tenths where they are not whole seconds: "0:06.5–0:09". */
+/** A time with tenths where it is not a whole second: "0:06.5". */
+export function tenthsText(sec: number, lang: string): string {
+  const n = Math.round(sec * 10);
+  const tenth = n % 10;
+  const clock = clockText(Math.floor(n / 10), lang);
+  return tenth ? `${clock}${lang === "ar" ? "٫" : "."}${lang === "ar" ? tenth.toLocaleString("ar-EG") : tenth}` : clock;
+}
+
+/** The ends of a part, with tenths: "0:06.5–0:09". */
 export function trimText(trim: MediaTrim, lang: string): string {
-  const end = (sec: number) => {
-    const n = Math.round(sec * 10);
-    const tenth = n % 10;
-    const clock = clockText(Math.floor(n / 10), lang);
-    return tenth ? `${clock}${lang === "ar" ? "٫" : "."}${lang === "ar" ? tenth.toLocaleString("ar-EG") : tenth}` : clock;
-  };
-  return `${end(trim.start)}–${end(trim.end)}`;
+  return `${tenthsText(trim.start, lang)}–${tenthsText(trim.end, lang)}`;
 }
 
 /** A clock time such as 1:05, with Arabic digits for ar. */

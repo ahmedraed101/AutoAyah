@@ -211,6 +211,21 @@ export class Db {
     return this.raw.prepare("SELECT * FROM jobs WHERE config_hash = ?").all(hash) as JobRow[];
   }
 
+  /** Other jobs that list this output file. */
+  jobsOutputtingPath(filePath: string, exceptId: string): JobRow[] {
+    const needle = JSON.stringify(filePath).slice(1, -1);
+    const rows = this.raw
+      .prepare("SELECT * FROM jobs WHERE id <> ? AND output_paths_json IS NOT NULL AND instr(output_paths_json, ?) > 0")
+      .all(exceptId, needle) as JobRow[];
+    return rows.filter((row) => {
+      try {
+        return (JSON.parse(row.output_paths_json!) as unknown[]).includes(filePath);
+      } catch {
+        return false;
+      }
+    });
+  }
+
   updateJob(id: string, patch: Partial<JobRow>) {
     const keys = Object.keys(patch) as (keyof JobRow)[];
     if (!keys.length) return;
@@ -289,6 +304,19 @@ export class Db {
 
   getPreset(id: string): PresetRow | undefined {
     return this.raw.prepare("SELECT * FROM presets WHERE id = ?").get(id) as PresetRow | undefined;
+  }
+
+  /** Runs `fn` in one transaction: nothing it writes is kept if it throws. Calls inside must not open their own. */
+  transaction<T>(fn: () => T): T {
+    this.raw.exec("BEGIN");
+    try {
+      const result = fn();
+      this.raw.exec("COMMIT");
+      return result;
+    } catch (e) {
+      this.raw.exec("ROLLBACK");
+      throw e;
+    }
   }
 
   /** A default is unique: saving one clears the others in the same transaction. */
@@ -406,11 +434,6 @@ export class Db {
 
   deleteSavedMedia(id: string) {
     this.raw.prepare("DELETE FROM saved_media WHERE id = ?").run(id);
-  }
-
-  countSavedMedia(): number {
-    const row = this.raw.prepare("SELECT COUNT(*) AS n FROM saved_media").get() as { n: number };
-    return row.n;
   }
 
   getCursor(key: string): CursorRow | undefined {

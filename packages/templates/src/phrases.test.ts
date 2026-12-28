@@ -3,6 +3,7 @@ import { VideoConfigSchema, type BackgroundSegment, type Slide, type StyleConfig
 import { backgroundTone } from "./Background";
 import type { CompositionProps } from "./types";
 import { frameKeys, layoutSpans, slideStateAt } from "./remotion/frames";
+import { showsPhraseBasmala } from "./slides";
 
 const phrases = [
   { text: "a", from: 0, to: 2, startFrame: 0, endFrame: 30, end: false },
@@ -91,5 +92,23 @@ describe("backgroundTone", () => {
   it("falls back to the theme for a colour segment without a colour", () => {
     expect(backgroundTone(segment({ color: undefined }), light)).toBe("light");
     expect(backgroundTone(segment({ color: undefined }), dark)).toBe("dark");
+  });
+});
+
+describe("phrase Basmalah", () => {
+  it("shows above the first phrase of an ayah", () => {
+    expect(showsPhraseBasmala("basmala", 0, undefined)).toBe(true);
+  });
+
+  it("does not show above later phrases", () => {
+    expect(showsPhraseBasmala("basmala", 1, undefined)).toBe(false);
+  });
+
+  it("does not show on the Basmalah intro slide, which has its own text", () => {
+    expect(showsPhraseBasmala("basmala", 0, true)).toBe(false);
+  });
+
+  it("does not show when there is no Basmalah", () => {
+    expect(showsPhraseBasmala(undefined, 0, undefined)).toBe(false);
   });
 });

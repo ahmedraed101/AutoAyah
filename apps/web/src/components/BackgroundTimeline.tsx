@@ -16,7 +16,6 @@ export function BackgroundTimeline({
   backgrounds,
   fps,
   totalFrames,
-  currentFrame,
   lang,
   onPick,
 }: {
@@ -24,13 +23,11 @@ export function BackgroundTimeline({
   backgrounds: BackgroundSegment[];
   fps: number;
   totalFrames: number;
-  currentFrame?: number;
   lang: string;
   onPick: (index: number, frame: number) => void;
 }) {
   const { t } = useTranslation();
   const many = spans.length > MANY;
-  const headAt = currentFrame !== undefined && totalFrames > 0 ? Math.min(100, (currentFrame / totalFrames) * 100) : undefined;
 
   /** A photo or video's cover; a video without a preview shows its first frame, except in long strips. */
   const thumb = (bg: BackgroundSegment | undefined, light: boolean) => {
@@ -49,7 +46,6 @@ export function BackgroundTimeline({
           if (s.duration <= 0) return null;
           const bg = backgrounds[s.backgroundIndex];
           const label = `${localDigits(s.backgroundIndex + 1, lang)} · ${clockText(s.from / fps, lang)}–${clockText((s.from + s.duration) / fps, lang)}`;
-          const current = currentFrame !== undefined && currentFrame >= s.from && currentFrame < s.from + s.duration;
           const fill = bg?.gradient ? `linear-gradient(${bg.gradient[0]}, ${bg.gradient[1]})` : bg?.color;
           return (
             <button
@@ -59,7 +55,6 @@ export function BackgroundTimeline({
               style={{ flexGrow: s.duration, background: fill }}
               aria-label={label}
               title={label}
-              aria-current={current ? "true" : undefined}
               onClick={() => onPick(s.backgroundIndex, s.from + Math.min(s.fadeIn ?? 0, s.duration - 1))}
             >
               {thumb(bg, many)}
@@ -67,7 +62,6 @@ export function BackgroundTimeline({
             </button>
           );
         })}
-        {headAt !== undefined ? <div className="bg-tl-head" style={{ left: `${headAt}%` }} /> : null}
       </div>
       <div className="bg-tl-times">
         <span dir="ltr">{clockText(0, lang)}</span>

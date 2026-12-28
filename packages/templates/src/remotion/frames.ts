@@ -1,4 +1,4 @@
-import { isMushafMode, isMushafSpread, needsWordTimings, usedSeconds, type BackgroundChange, type BackgroundSegment, type MediaTrim, type Slide, type Timeline, type Transition, type VideoConfig } from "@autoayah/core";
+import { isMushafMode, isMushafSpread, longEnoughPart, needsWordTimings, usedSeconds, type BackgroundChange, type BackgroundSegment, type MediaTrim, type Slide, type Timeline, type Transition, type VideoConfig } from "@autoayah/core";
 import type { CompositionProps } from "../types";
 
 export const PAGE_FADE_FRAMES = 8;
@@ -330,7 +330,7 @@ const knownFrames = (bg: BackgroundSegment, fps: number) => {
 export function usedStart(media: { duration?: number; trim?: MediaTrim } | undefined): number {
   if (!media?.trim) return 0;
   const end = Math.min(media.trim.end, media.duration ?? Infinity);
-  return end - media.trim.start >= 1 ? media.trim.start : 0;
+  return longEnoughPart(media.trim.start, end) ? media.trim.start : 0;
 }
 
 /** Frames of a background that plays `seconds` in turn; `playOut` runs a known clip to its end instead. */
@@ -375,9 +375,12 @@ function fillGap(from0: number, to: number, flow: number[], cursor: { next: numb
     const bg = ctx.backgrounds[backgroundIndex]!;
     const rest = to - from;
     const fill = fillLength(bg, from, to, ctx);
-    // A short remainder joins this span unless that would run a clip past its known length.
-    const joins = rest - fill.duration < fill.joinsUnder && (knownFrames(bg, ctx.fps) ?? Infinity) >= rest;
-    const duration = Math.max(1, Math.min(rest, joins ? rest : fill.duration));
+    // A short remainder joins this span. When that would run a clip past its known length, the span ends early instead,
+    // so the next one is on screen long enough; if both would be too short, the clip repeats.
+    const remainder = rest - fill.duration;
+    const joins = remainder < fill.joinsUnder && (knownFrames(bg, ctx.fps) ?? Infinity) >= rest;
+    const shortened = rest - fill.joinsUnder >= fill.joinsUnder ? rest - fill.joinsUnder : rest;
+    const duration = Math.max(1, joins ? rest : remainder > 0 && remainder < fill.joinsUnder ? shortened : Math.min(rest, fill.duration));
     out.push({ backgroundIndex, from, duration });
     from += duration;
   }

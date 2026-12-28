@@ -31,6 +31,15 @@ describe("usedRow", () => {
   });
 });
 
+describe("storedItem previews", () => {
+  it("drops a server preview that the server may clear, and keeps other previews", () => {
+    const row = usedRow(undefined, video("1", { previewUrl: "/media/previews/1.jpg" }), 1);
+    expect(row.item.previewUrl).toBeUndefined();
+    const kept = usedRow(undefined, video("2", { previewUrl: "https://cdn/2.jpg" }), 1);
+    expect(kept.item.previewUrl).toBe("https://cdn/2.jpg");
+  });
+});
+
 describe("favouriteRow", () => {
   it("stores a favourite with its trim", () => {
     const row = favouriteRow(undefined, video("1", { trim: { start: 0, end: 10 } }), true, 7);

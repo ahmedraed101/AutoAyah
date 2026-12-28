@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Player, type PlayerRef } from "@remotion/player";
 import { useTranslation } from "react-i18next";
@@ -37,12 +37,12 @@ import { Field, Group, Section, Segmented, Select, Slider, Stepper, Switch } fro
 import { SearchSelect } from "../components/SearchSelect";
 import { Icon, Rosette } from "../components/Icon";
 import { isActive, useJobs } from "../jobs";
-import { editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
+import { EditorStoreContext, editorStore, hasUnsavedWork, isDirty, takeSnapshot, useEditor, type OpenProject, type Panel } from "../store";
 import { defaultPreset, savedItems } from "../savedItems";
 import { undoTo } from "../undo";
 import { RangePicker } from "../components/RangePicker";
 import { PhraseEditor } from "../components/PhraseEditor";
-import { FavouritesButton, MediaSections, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { FavouritesButton, MediaSections, UploadHint, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
 import { BackgroundTimeline } from "../components/BackgroundTimeline";
 import { MediaPreview } from "../components/MediaPreview";
 import { useDragSort } from "../dragSort";
@@ -58,6 +58,7 @@ import {
   pickBackground,
   playTimes,
   positionsOf,
+  insertBackground,
   removeBackground,
   rowKeys,
   sameMedia,
@@ -95,7 +96,16 @@ const clock = (sec: number) => {
 
 /** Fields that can move a slide in time; a timeline with the recitation stays exact while only backgrounds and sound levels change. */
 const timingKey = (c: VideoConfig) =>
-  JSON.stringify({ ...c, export: undefined, pngFrame: undefined, pngAyah: undefined, backgrounds: undefined, backgroundChange: undefined, audio: undefined });
+  JSON.stringify({
+    ...c,
+    export: undefined,
+    png: c.mode === "phrases" && c.export === "png",
+    pngFrame: undefined,
+    pngAyah: undefined,
+    backgrounds: undefined,
+    backgroundChange: undefined,
+    audio: undefined,
+  });
 
 /** The composed video with the backgrounds and sound levels as they are now, on the copies of the files the server already saved. */
 function withLiveBackgrounds(result: PreviewResult, config: VideoConfig): PreviewResult {
@@ -150,6 +160,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     lang,
     newVideo,
     restore,
+    videoKey,
   } = useEditor();
 
   const surahs = useSurahs();
@@ -169,6 +180,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
   const [naming, setNaming] = useState(false);
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const library = useBackgroundLibrary(panel === "background");
+  const videoStore = useContext(EditorStoreContext) ?? editorStore;
   const [mediaQuery, setMediaQuery] = useState("");
   /** `row` is set when the preview was opened from a list row: its remove and add-again act on that row. */
   /** The row the timing strip pointed at, lit for a moment. */
@@ -551,10 +563,21 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     rememberMedia(m, appConfig?.storageMode);
   };
 
+  /** Removes a row; undo puts back just that background, unless another video has since been opened, then it restores the whole snapshot. */
   const removeRow = (index: number) => {
+    const count = config.backgrounds.length;
+    pendingFocus.current = count > 1 ? { index: Math.min(index, count - 2), act: "remove" } : "browse";
+    const segment = config.backgrounds[index];
     const snapshot = takeSnapshot(editorStore.getState());
+    const key = videoKey;
     bgUpdate((c) => removeBackground(c, index));
-    if (!template) showToast(t("bgRemoved"), { undo: () => undoTo(editorStore, snapshot) });
+    if (template || !segment) return;
+    showToast(t("bgRemoved"), {
+      undo: () => {
+        if (editorStore.getState().videoKey === key) editorStore.getState().updateConfig((c) => insertBackground(c, index, segment));
+        else undoTo(editorStore, snapshot);
+      },
+    });
   };
 
   /** Opens the part picker of a video row, and shows the part in use. */
@@ -574,21 +597,14 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
     );
   };
 
-  /** Uploads one after another; a failed file is reported but the ones that worked are still added. */
+  /** Adds each upload as it finishes; if another video was opened meanwhile, the rest are not added to it. */
   const onUpload = async (files: File[]) => {
-    const added: MediaResult[] = [];
-    let failure: Error | undefined;
-    for (const file of files) {
-      try {
-        added.push(await library.upload(file));
-      } catch (err) {
-        failure = err as Error;
-      }
-    }
-    if (added.length) {
-      bgUpdate((c) => addBackgrounds(c, added));
-      for (const m of added) rememberMedia(m, appConfig?.storageMode);
-    }
+    const key = videoStore.getState().videoKey;
+    const failure = await library.uploadAll(files, (m) => {
+      if (videoStore.getState().videoKey !== key) return;
+      bgUpdate((c) => addBackgrounds(c, [m]));
+      rememberMedia(m, appConfig?.storageMode);
+    });
     if (failure) setError(failure.message);
   };
 
@@ -636,7 +652,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
         : undefined;
   const pickView = (v: VideoMode) => {
     if (v === "phrases") {
-      setConfig({ mode: "phrases", tafsir: null });
+      setConfig({ mode: "phrases" });
       return;
     }
     const lit = withWordHighlight(v);
@@ -1229,13 +1245,14 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                 <button type="submit" className="btn btn-quiet" disabled={library.searching}>
                   {t("search")}
                 </button>
-                <label className="btn btn-quiet media-upload" title={t("upload")}>
+                <label className="btn btn-quiet media-upload" title={t("upload")} aria-disabled={library.uploading ? true : undefined}>
                   <Icon name="upload" size={18} />
                   <input
                     type="file"
                     accept="image/*,video/*"
                     aria-label={t("upload")}
                     multiple={several}
+                    disabled={!!library.uploading}
                     onChange={(e) => {
                       const files = Array.from(e.target.files ?? []);
                       e.target.value = "";
@@ -1244,6 +1261,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                   />
                 </label>
               </form>
+                    <UploadHint uploading={library.uploading} />
                     <div className="media-kinds">
               <Segmented
                 value={library.mediaKind}
@@ -1462,11 +1480,7 @@ export function Editor({ variant = "editor" }: { variant?: "editor" | "template"
                                   className="btn btn-quiet bg-icon"
                                   aria-label={t("removeBackgroundN", { n })}
                                   title={t("removeBackgroundN", { n })}
-                                  onClick={() => {
-                                    const count = config.backgrounds.length;
-                                    pendingFocus.current = count > 1 ? { index: Math.min(i, count - 2), act: "remove" } : "browse";
-                                    removeRow(i);
-                                  }}
+                                  onClick={() => removeRow(i)}
                                 >
                                   <Icon name="close" size={18} />
                                 </button>
