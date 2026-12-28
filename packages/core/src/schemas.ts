@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const AspectRatioSchema = z.enum(["9:16", "16:9", "1:1", "4:5"]);
-export const VideoModeSchema = z.enum(["ayah", "ayahTafsir", "mushafPage", "mushafWords", "wordHighlight"]);
+export const VideoModeSchema = z.enum(["ayah", "ayahTafsir", "mushafPage", "mushafWords", "wordHighlight", "phrases"]);
 
 /** Modes drawn on the scanned Mushaf page. */
 export function isMushafMode(mode: string): mode is "mushafPage" | "mushafWords" {
@@ -61,6 +61,10 @@ export const BackgroundSegmentSchema = z.object({
   media: MediaRefSchema.optional(),
 });
 
+/** Plays all backgrounds in turn, starting over at the end of the list; their ayah ranges are then ignored. `end` plays each video in full and gives photos `seconds`. */
+export const BackgroundChangeSchema = z.object({ by: z.enum(["seconds", "end", "ayah"]).default("seconds"), seconds: z.number().min(3).max(60).default(8) });
+export type BackgroundChange = z.infer<typeof BackgroundChangeSchema>;
+
 export const AudioConfigSchema = z.object({
   recitationVolume: z.number().min(0).max(1).default(1),
   ambienceId: z.string().nullable().default(null),
@@ -107,6 +111,10 @@ export const StyleConfigSchema = z.object({
   mushafHd: z.boolean().default(false),
   /** How one ayah (or Mushaf page) hands over to the next. */
   transition: TransitionSchema.default("fade"),
+  /** Phrases mode: longest phrase in words. Absent means the default, so existing hashes stay the same. */
+  phraseWords: z.number().int().min(2).max(12).optional(),
+  /** Black overlay strength over photo and video backgrounds (0 = none). */
+  mediaDim: z.number().min(0).max(0.9).optional(),
 });
 
 export const TimingConfigSchema = z.object({
@@ -116,6 +124,13 @@ export const TimingConfigSchema = z.object({
     .record(z.string(), z.object({ holdSeconds: z.number().min(0).optional() }))
     .default({}),
 });
+
+/** Per-ayah phrase edits. `words` are break indexes; `translation.breaks` apply only to the translation `id` they were chosen for. */
+export const PhraseOverrideSchema = z.object({
+  words: z.array(z.number().int().positive()).optional(),
+  translation: z.object({ id: z.string(), breaks: z.array(z.number().int().positive()) }).optional(),
+});
+export type PhraseOverride = z.infer<typeof PhraseOverrideSchema>;
 
 const VideoConfigFields = z.object({
   aspectRatio: AspectRatioSchema.default("9:16"),
@@ -136,11 +151,14 @@ const VideoConfigFields = z.object({
   timing: TimingConfigSchema.default({}),
   style: StyleConfigSchema.default({}),
   backgrounds: z.array(BackgroundSegmentSchema).default([]),
+  backgroundChange: BackgroundChangeSchema.optional(),
   audio: AudioConfigSchema.default({}),
   export: ExportFormatSchema.default("mp4"),
   pngFrame: z.number().int().min(0).optional(),
   /** For PNG export: the ayah to draw, as "surah:ayah". */
   pngAyah: z.string().regex(/^\d{1,3}:\d{1,3}$/).optional(),
+  /** Phrase-mode edits keyed "surah:ayah"; absent means automatic breaks. */
+  phrases: z.record(z.string(), PhraseOverrideSchema).optional(),
 });
 
 export const VideoConfigSchema = VideoConfigFields.refine(
@@ -162,6 +180,7 @@ export const PresetSettingsSchema = VideoConfigFields.omit({
   range: true,
   pngFrame: true,
   pngAyah: true,
+  phrases: true,
 }).extend({
   reciter: VideoConfigFields.shape.reciter.nullable(),
 });

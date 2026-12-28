@@ -167,3 +167,24 @@ describe("drafts", () => {
     expect(hasUnsavedWork(takeSnapshot(editorStore.getState()))).toBe(false);
   });
 });
+
+describe("optional config fields", () => {
+  it("setConfig with undefined removes the key instead of storing it", async () => {
+    const { editorStore } = await openApp();
+    editorStore.getState().setConfig({ phrases: { "1:1": { words: [2] } } });
+    expect(editorStore.getState().config.phrases).toEqual({ "1:1": { words: [2] } });
+    editorStore.getState().setConfig({ phrases: undefined });
+    expect("phrases" in editorStore.getState().config).toBe(false);
+  });
+
+  it("updateConfig computes the patch from the current config, and undefined removes the key", async () => {
+    const { editorStore } = await openApp();
+    editorStore.getState().setConfig({ backgrounds: [{ type: "color", fromAyah: 1, toAyah: 3, color: "#000" }] });
+    const added = { type: "color" as const, fromAyah: 1, toAyah: 3, color: "#fff" };
+    expect(editorStore.getState().updateConfig((c) => ({ backgrounds: [...c.backgrounds, added] }))).toBe(true);
+    expect(editorStore.getState().config.backgrounds).toHaveLength(2);
+    editorStore.getState().updateConfig(() => ({ phrases: { "1:1": { words: [2] } } }));
+    editorStore.getState().updateConfig(() => ({ phrases: undefined }));
+    expect("phrases" in editorStore.getState().config).toBe(false);
+  });
+});

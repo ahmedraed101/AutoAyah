@@ -1,4 +1,4 @@
-import { isMushafMode, isMushafSpread, needsWordTimings, type Slide, type Timeline, type Transition } from "@autoayah/core";
+import { isMushafMode, isMushafSpread, needsWordTimings, type Slide, type Timeline, type Transition, type VideoConfig } from "@autoayah/core";
 import type { CompositionProps } from "../types";
 
 export const PAGE_FADE_FRAMES = 8;
@@ -125,6 +125,8 @@ export type SlideState = {
   enter: number;
   /** Where the span is in its transition: -1 → 0 while it comes in, 0 → 1 while it goes out, 0 in between. */
   shift: number;
+  /** Phrases mode: index of the phrase on screen within the slide; 0 otherwise. */
+  phraseIndex: number;
 };
 
 /** Two slides share a tafsir passage when they carry the same group; the card then holds across them. */
@@ -149,6 +151,31 @@ export function slideStateAt(layout: LayoutSpan, frame: number, fps: number): Sl
     : 1;
   // Outside the Mushaf the ayah column is what hands over between the ayat of one passage; the card stays put.
   const ayahSwap = grouped && animate && !isMushafMode(mode) ? fadeInOut(local, slide.durationInFrames, pos > 0, !lastInSpan) : 1;
+  const phrases = mode === "phrases" ? slide.phrases ?? [] : [];
+  if (phrases.length) {
+    const found = phrases.findIndex((p) => local < p.endFrame);
+    const phraseIndex = found === -1 ? phrases.length - 1 : found;
+    const phrase = phrases[phraseIndex]!;
+    const lastPhrase = phraseIndex === phrases.length - 1;
+    const { inT, outT } = edges(
+      local - phrase.startFrame,
+      phrase.endFrame - phrase.startFrame,
+      animate && !(layout.first && pos === 0 && phraseIndex === 0),
+      animate && !(layout.last && lastInSpan && lastPhrase),
+    );
+    return {
+      slide,
+      index,
+      local,
+      highlightedWordIndex,
+      tafsirPageIndex: tafsir.index,
+      tafsirOpacity: tafsir.opacity * tafsirSwap,
+      ayahSwap: 1,
+      enter: Math.min(inT, outT),
+      shift: inT < 1 ? inT - 1 : 1 - outT,
+      phraseIndex,
+    };
+  }
   const { inT, outT } = edges(frame - span.from, span.duration, animate && !layout.first, animate && !layout.last);
   return {
     slide,
@@ -160,7 +187,100 @@ export function slideStateAt(layout: LayoutSpan, frame: number, fps: number): Sl
     ayahSwap,
     enter: Math.min(inT, outT),
     shift: inT < 1 ? inT - 1 : 1 - outT,
+    phraseIndex: 0,
   };
+}
+
+export const BACKGROUND_FADE_FRAMES = 18;
+const MIN_BACKGROUND_SECONDS = 2;
+
+/** One background's stretch of the video. Stretches are back to back; `fadeIn` frames blend it over the previous one, which stays drawn for `tail` more frames. */
+export type BackgroundSpan = { backgroundIndex: number; from: number; duration: number; fadeIn: number; tail: number };
+
+/** Backgrounds change during the video: a change setting and at least two backgrounds. */
+export const isBackgroundSequence = (config: VideoConfig) => Boolean(config.backgroundChange) && config.backgrounds.length > 1;
+
+/** One span per run of slides that share a background. */
+function slideSpans(slides: Slide[]): BackgroundSpan[] {
+  const spans: BackgroundSpan[] = [];
+  for (const s of slides) {
+    const last = spans[spans.length - 1];
+    if (last && last.backgroundIndex === s.backgroundIndex) last.duration += s.durationInFrames;
+    else spans.push({ backgroundIndex: s.backgroundIndex, from: s.startFrame, duration: s.durationInFrames, fadeIn: 0, tail: 0 });
+  }
+  return spans;
+}
+
+/** Each background plays for `seconds`, or for as long as a video clip runs before it would loop; with `playOut`, every clip runs to its end. */
+function timedSpans(timeline: Pick<Timeline, "fps" | "totalFrames">, config: VideoConfig, seconds: number, playOut: boolean): Omit<BackgroundSpan, "fadeIn" | "tail">[] {
+  const { fps, totalFrames } = timeline;
+  const minFrames = Math.round(MIN_BACKGROUND_SECONDS * fps);
+  const spans: Omit<BackgroundSpan, "fadeIn" | "tail">[] = [];
+  let from = 0;
+  for (let i = 0; from < totalFrames; i++) {
+    const backgroundIndex = i % config.backgrounds.length;
+    const media = config.backgrounds[backgroundIndex]!;
+    let duration = Math.round(seconds * fps);
+    if (media.type === "video" && media.media?.duration) {
+      const clip = Math.floor(media.media.duration * fps) - BACKGROUND_FADE_FRAMES;
+      duration = Math.max(minFrames, playOut ? clip : Math.min(duration, clip));
+    }
+    // A short remainder joins this span unless that would run a video past its known length.
+    const rest = totalFrames - from;
+    const fitsClip = media.type !== "video" || !media.media?.duration || rest <= Math.floor(media.media.duration * fps);
+    if (totalFrames - (from + duration) < minFrames && fitsClip) duration = rest;
+    spans.push({ backgroundIndex, from, duration });
+    from += duration;
+  }
+  return spans;
+}
+
+/** A new background starts at a slide's start once the current one has run long enough; the Basmalah intro shares the first ayah's background. */
+function ayahSpans(timeline: Pick<Timeline, "slides" | "fps" | "totalFrames">, config: VideoConfig): Omit<BackgroundSpan, "fadeIn" | "tail">[] {
+  const { slides, fps, totalFrames } = timeline;
+  const minFrames = Math.round(MIN_BACKGROUND_SECONDS * fps);
+  const starts: { backgroundIndex: number; from: number }[] = [{ backgroundIndex: 0, from: 0 }];
+  slides.slice(1).forEach((slide, k) => {
+    const current = starts[starts.length - 1]!;
+    if (slides[k]!.ayah.basmalaIntro || slide.startFrame - current.from < minFrames) return;
+    starts.push({ backgroundIndex: (current.backgroundIndex + 1) % config.backgrounds.length, from: slide.startFrame });
+  });
+  return starts.map((start, i) => ({
+    ...start,
+    duration: (starts[i + 1]?.from ?? totalFrames) - start.from,
+  }));
+}
+
+/** Background stretches of the video, covering [0, totalFrames). Without a sequence, one per run of slides sharing a background. */
+export function backgroundSpans({ timeline, config }: Pick<CompositionProps, "timeline" | "config">): BackgroundSpan[] {
+  const change = config.backgroundChange;
+  if (!change || config.backgrounds.length < 2) return slideSpans(timeline.slides);
+  const raw = change.by === "ayah" ? ayahSpans(timeline, config) : timedSpans(timeline, config, change.seconds, change.by === "end");
+  const spans: BackgroundSpan[] = raw.map((span, i) => ({
+    ...span,
+    fadeIn: i === 0 ? 0 : Math.min(BACKGROUND_FADE_FRAMES, Math.floor(span.duration / 2)),
+    tail: 0,
+  }));
+  spans.forEach((span, i) => {
+    span.tail = spans[i + 1]?.fadeIn ?? 0;
+  });
+  return spans;
+}
+
+/** The span on screen at `frame`; past the end, the last span. */
+export function backgroundAt(spans: BackgroundSpan[], frame: number): BackgroundSpan | undefined {
+  return spans.find((s) => frame >= s.from && frame < s.from + s.duration) ?? spans[spans.length - 1];
+}
+
+/** How far a span has faded in at `frame`, from 0 to 1. */
+export const backgroundOpacity = (span: BackgroundSpan, frame: number) => (span.fadeIn ? smooth(ramp(frame - span.from, span.fadeIn)) : 1);
+
+/** The frame to land on for a slide: its rest frame, or the end of the background fade it falls in. */
+export function settledFrame(props: Pick<CompositionProps, "timeline" | "config">, slide: Slide): number {
+  const rest = restFrame(slide);
+  const span = backgroundAt(backgroundSpans(props), rest);
+  if (!span || rest >= span.from + span.fadeIn) return rest;
+  return Math.min(span.from + span.fadeIn, slide.startFrame + slide.durationInFrames - 1);
 }
 
 /** One stretch of recitation audio: `src` played from `trimBeforeMs` for `durationInFrames`, starting at `fromFrame`. */
@@ -227,6 +347,8 @@ export function audioClips(timeline: Pick<Timeline, "slides" | "fps">): AudioCli
 export function frameKeys(props: CompositionProps): string[] | null {
   if (props.config.backgrounds.some((b) => b.type === "video")) return null;
   const { fps, totalFrames } = props.timeline;
+  const sequence = isBackgroundSequence(props.config);
+  const spans = sequence ? backgroundSpans(props) : [];
   const keys = Array.from({ length: totalFrames }, () => "-");
   layoutSpans(props).forEach((layout, si) => {
     const end = Math.min(totalFrames, layout.span.from + layout.span.duration);
@@ -236,7 +358,9 @@ export function frameKeys(props: CompositionProps): string[] | null {
         props.config.style.mushafView === "follow"
           ? `|${(s.local / Math.max(1, s.slide.durationInFrames)).toFixed(3)}`
           : "";
-      keys[f] = `${si}|${s.index}|${s.highlightedWordIndex}|${s.tafsirPageIndex}|${s.tafsirOpacity.toFixed(4)}|${s.ayahSwap.toFixed(4)}|${s.enter.toFixed(4)}|${s.shift.toFixed(4)}${follow}`;
+      const background = sequence ? backgroundAt(spans, f) : undefined;
+      const fade = background ? `|b${spans.indexOf(background)}:${backgroundOpacity(background, f).toFixed(4)}` : "";
+      keys[f] = `${si}|${s.index}|${s.highlightedWordIndex}|${s.tafsirPageIndex}|${s.tafsirOpacity.toFixed(4)}|${s.ayahSwap.toFixed(4)}|${s.enter.toFixed(4)}|${s.shift.toFixed(4)}|${s.phraseIndex}${follow}${fade}`;
     }
   });
   return keys;

@@ -22,6 +22,7 @@ import { askConfirm, dismissToasts } from "../components/Feedback";
 import { Editor } from "./Editor";
 import { Icon } from "../components/Icon";
 import { MediaGrid, mediaRefFrom, rememberMedia, useBackgroundLibrary } from "../components/MediaGrid";
+import { sameMedia } from "../backgroundList";
 import { NeedsDb } from "../components/NeedsDb";
 import { defaultPreset } from "../savedItems";
 import { EditorStoreContext, createEditorStore, useEditor } from "../store";
@@ -186,11 +187,13 @@ function AutomationBody() {
   }, [plan, units, store]);
 
   const pickMedia = (m: MediaResult) => {
-    rememberMedia(m, appConfig?.storageMode);
     if (bgMode === "list") {
-      setList((prev) => (prev.some((item) => item.provider === m.provider && item.id === m.id) ? prev.filter((item) => item.id !== m.id || item.provider !== m.provider) : [...prev, m]));
+      const had = list.some((item) => sameMedia(item, m));
+      if (!had) rememberMedia(m, appConfig?.storageMode);
+      setList((prev) => (had ? prev.filter((item) => !sameMedia(item, m)) : [...prev, m]));
       return;
     }
+    rememberMedia(m, appConfig?.storageMode);
     setSingle(m);
     setBgMode("single");
   };
@@ -409,11 +412,11 @@ function AutomationBody() {
               <MediaGrid
                 items={library.media}
                 isSelected={(m) =>
-                  bgMode === "list"
-                    ? list.some((item) => item.provider === m.provider && item.id === m.id)
-                    : single?.provider === m.provider && single.id === m.id
+                  bgMode === "list" ? list.some((item) => sameMedia(item, m)) : !!single && sameMedia(single, m)
                 }
                 onPick={pickMedia}
+                actionLabel={(_m, on) => (bgMode === "list" ? t(on ? "removeBackground" : "addBackground") : t("useBackground"))}
+                actionDisabled={(_m, on) => bgMode !== "list" && on}
               />
             ) : null}
             <button type="button" className="btn btn-quiet btn-sm" disabled={library.searching} onClick={() => void library.loadMore()}>

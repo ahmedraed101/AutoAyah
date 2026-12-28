@@ -1,5 +1,5 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import { toArabicDigits, type ResolvedClip, type Slide, type StyleConfig } from "@autoayah/core";
+import { toArabicDigits, type PhraseSpan, type ResolvedClip, type Slide, type StyleConfig } from "@autoayah/core";
 import { Img } from "remotion";
 import { QURAN_FONT, UI_FONT } from "./fonts";
 import { parseTajweed } from "./tajweed";
@@ -1174,5 +1174,123 @@ export function MushafPageSlide(props: SlideProps) {
       {watermark}
       {cornerWatermark}
     </Frame>
+  );
+}
+
+/** Phrases mode: one phrase on a bare background, with its translation and the watermark. */
+export function PhraseSlide({
+  phraseIndex,
+  overBackground,
+  textStyle,
+  ...props
+}: SlideProps & { phraseIndex: number; overBackground: "dark" | "light"; textStyle?: CSSProperties }) {
+  const { slide, style, width, height } = props;
+  const u = Math.min(width, height) / 1080;
+  const phrase: PhraseSpan = slide.phrases?.[phraseIndex] ?? {
+    text: slide.ayah.text,
+    translation: slide.ayah.translation ?? undefined,
+    from: 0,
+    to: slide.ayah.words?.length ?? 0,
+    startFrame: 0,
+    endFrame: slide.durationInFrames,
+    end: true,
+  };
+  const dark = overBackground === "dark";
+  const color = dark ? "#ffffff" : style.theme === "dark" ? "#111111" : palette(style).text;
+  const shadow = dark ? `0 0 ${18 * u}px rgba(0,0,0,.55)` : undefined;
+
+  const inner = width * 0.84;
+  // Harakat take no width; the ayah marker is about three letters wide.
+  const chars = phrase.text.replace(/\p{M}/gu, "").length + (phrase.end ? 3 : 0);
+  // Shrink toward one line, but no further than 72% of the base size.
+  const base = style.fontSize * u;
+  const oneLine = inner / (chars * MUSHAF_CHAR_EM);
+  const start = oneLine >= base * 0.72 ? Math.min(base, oneLine) : base;
+  const size = fitFontSize(chars, inner, height * 0.42, start, 1.9, MUSHAF_CHAR_EM);
+
+  const translation = phrase.translation;
+  const tSize = translation
+    ? fitFontSize(translation.length, width * 0.8, height * 0.2, (style.translationFontSize ?? 40) * u * 0.7, 1.45, TRANSLATION_CHAR_EM, 14 * u)
+    : 0;
+  const hasArabic = /[\u0600-\u06FF]/.test(style.watermarkText);
+
+  return (
+    <div style={{ position: "absolute", inset: 0, width, height }}>
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          ...textStyle,
+        }}
+      >
+        <div
+          dir="rtl"
+          lang="ar"
+          style={{
+            fontFamily: QURAN_FONT,
+            fontSize: size,
+            lineHeight: 1.9,
+            color,
+            textShadow: shadow,
+            direction: "rtl",
+            textAlign: "center",
+            textWrap: "balance",
+            padding: `0 ${width * 0.08}px`,
+            boxSizing: "border-box",
+          }}
+        >
+          {phrase.text}
+          {phrase.end ? (
+            <>
+              {"\u00a0"}
+              <AyahMarker n={slide.ayah.number} color={color} />
+            </>
+          ) : null}
+        </div>
+        {translation ? (
+          <div
+            dir="auto"
+            style={{
+              marginTop: 28 * u,
+              maxWidth: "80%",
+              fontFamily: TRANSLATION_FONT,
+              fontWeight: 400,
+              fontSize: tSize,
+              lineHeight: 1.45,
+              color,
+              textShadow: shadow,
+              textAlign: "center",
+              textWrap: "balance",
+              opacity: 0.65,
+            }}
+          >
+            {translation}
+          </div>
+        ) : null}
+      </div>
+      {style.showWatermark ? (
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: "84%",
+            textAlign: "center",
+            fontFamily: TRANSLATION_FONT,
+            fontSize: 24 * u,
+            color,
+            textShadow: shadow,
+            opacity: 0.5,
+            letterSpacing: hasArabic ? undefined : "0.35em",
+          }}
+        >
+          {style.watermarkText}
+        </div>
+      ) : null}
+    </div>
   );
 }

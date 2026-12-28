@@ -17,6 +17,7 @@ import type { Db, LibraryMediaRow } from "./db/index.js";
 export type MediaKind = "image" | "video";
 export type LibraryItem = SearchResult & { checked: boolean };
 export type LoadMoreResult = { added: LibraryItem[]; unchecked: number; limited: StockProvider[]; exhausted: boolean };
+export const UNSPLASH_VIDEO_MESSAGE = "Unsplash has no videos. Add a Pexels or Pixabay key in Settings for video backgrounds.";
 
 const DETECT_CONCURRENCY = 4;
 const MAX_PAGE = 50;
@@ -183,7 +184,7 @@ export class MediaLibrary {
     if (!providers.length) {
       throw new Error(
         kind === "video" && keys.unsplash
-          ? "Unsplash has no videos. Add a Pexels or Pixabay key in Settings for video backgrounds."
+          ? UNSPLASH_VIDEO_MESSAGE
           : "Add at least one stock media API key in Settings",
       );
     }

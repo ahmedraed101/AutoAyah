@@ -28,6 +28,9 @@ const PATHS = {
   collapse: "M4 9h5V4 M15 4v5h5 M4 15h5v5 M20 15h-5v5",
   pencil: "M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4",
   star: "M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z",
+  up: "M6 14.5l6-6 6 6",
+  down: "M6 9.5l6 6 6-6",
+  grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;

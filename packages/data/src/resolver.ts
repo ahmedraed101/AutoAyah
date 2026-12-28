@@ -13,6 +13,8 @@ import {
   type ResolvedAyah,
   type ResolvedClip,
   type VideoConfig,
+  needsWordTimings,
+  usesWordTimings,
   type WordTiming,
 } from "@autoayah/core";
 import {
@@ -104,9 +106,14 @@ const MARK_ONLY = /^[\u06D6-\u06ED\u08F0-\u08FF\u200C\u200D]+$/;
 
 export function splitWords(text: string): string[] {
   const words: string[] = [];
+  // A mark that opens the ayah (۞) joins the word after it: word timings don't count it.
+  let lead = "";
   for (const token of text.trim().split(/\s+/).filter(Boolean)) {
-    if (MARK_ONLY.test(token) && words.length) words[words.length - 1] += ` ${token}`;
-    else words.push(token);
+    if (!MARK_ONLY.test(token)) {
+      words.push(lead + token);
+      lead = "";
+    } else if (words.length) words[words.length - 1] += ` ${token}`;
+    else lead += `${token} `;
   }
   return words;
 }
@@ -766,14 +773,16 @@ export function createResolver(opts: ResolveOptions): Resolver {
         }
       }
 
-      const wantTajweed = config.style?.tajweed !== false && config.mode !== "wordHighlight";
+      const wantTajweed = config.style?.tajweed !== false && config.mode !== "wordHighlight" && config.mode !== "phrases";
       const ids = [QURAN_EDITION];
       if (wantTajweed) ids.push(TAJWEED_EDITION);
-      const qcTafsir = qcResourceId(config.tafsir);
+      // Phrases mode does not draw tafsir, so none is fetched.
+      const tafsirId = config.mode === "phrases" ? null : config.tafsir;
+      const qcTafsir = qcResourceId(tafsirId);
       const qcTranslation = qcResourceId(config.translation);
-      if (config.tafsir && qcTafsir == null) ids.push(config.tafsir);
+      if (tafsirId && qcTafsir == null) ids.push(tafsirId);
       if (config.translation && qcTranslation == null) ids.push(config.translation);
-      const wantTimings = config.mode === "wordHighlight" || config.mode === "mushafWords";
+      const wantTimings = usesWordTimings(config.mode);
       const fromRecord = (rec: Record<number, string> | null) =>
         new Map(Object.entries(rec ?? {}).map(([n, text]) => [Number(n), { n: Number(n), text }]));
 
@@ -782,7 +791,7 @@ export function createResolver(opts: ResolveOptions): Resolver {
       const baqarahTafsir = async () => {
         try {
           if (qcTafsir != null) return (await qcTafsirText(qcTafsir, 2))[1];
-          return config.tafsir ? (await getEditions(2, [config.tafsir])).get(config.tafsir)?.ayahs.find((a) => a.n === 1)?.text : undefined;
+          return tafsirId ? (await getEditions(2, [tafsirId])).get(tafsirId)?.ayahs.find((a) => a.n === 1)?.text : undefined;
         } catch {
           return undefined;
         }
@@ -807,7 +816,7 @@ export function createResolver(opts: ResolveOptions): Resolver {
           new Map((id ? (editions.get(id)?.ayahs ?? []) : []).filter((a) => inRange(a.n)).map((a) => [a.n, a]));
         const quran = [...byNumber(QURAN_EDITION).values()];
         const tajweed = byNumber(wantTajweed ? TAJWEED_EDITION : null);
-        const tafsir = qcTafsir != null ? fromRecord(qcTafsirMap) : byNumber(config.tafsir);
+        const tafsir = qcTafsir != null ? fromRecord(qcTafsirMap) : byNumber(tafsirId);
         for (const [n, entry] of tafsir) {
           if (!inRange(n) || !MUQATTAAT.has(`${seg.surah}:${n}`) || !hasBackReference(entry.text)) continue;
           const explanation = await (baqarahOpening ??= baqarahTafsir());
@@ -881,7 +890,7 @@ export function createResolver(opts: ResolveOptions): Resolver {
           }
         }
       }
-      if (wantTimings && !config.draft && !ayat.some((a) => a.wordTimings?.length)) {
+      if (needsWordTimings(config.mode) && !config.draft && !ayat.some((a) => a.wordTimings?.length)) {
         throw new Error("This reciter has no word timings, so word highlighting is unavailable. Pick a reciter with word timings or a view without highlighting.");
       }
       const basmala = ayat[0]?.basmala;
@@ -919,7 +928,7 @@ export function createResolver(opts: ResolveOptions): Resolver {
         surah: config.surah,
         surahName: meta.name,
         surahNameEn: meta.englishName,
-        tafsirName: titleOf(config.tafsir, tafsirCatalog),
+        tafsirName: titleOf(tafsirId, tafsirCatalog),
         translationName: titleOf(config.translation, translationCatalog),
         basmala,
         surahNames: Object.fromEntries(segments.map((s) => [String(s.surah), surahs.find((x) => x.number === s.surah)?.name ?? ""])),

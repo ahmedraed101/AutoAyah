@@ -40,6 +40,17 @@ describe("presetSettings", () => {
     expect(presetSettings(source).backgrounds).toHaveLength(1);
   });
 
+  it("keeps every background segment when the video changes backgrounds", () => {
+    const changing = { ...source, backgroundChange: { by: "seconds" as const, seconds: 8 } };
+    expect(presetSettings(changing).backgrounds).toHaveLength(2);
+    expect(presetSettings(changing).backgroundChange).toEqual({ by: "seconds", seconds: 8 });
+  });
+
+  it("drops phrase edits on save", () => {
+    const withPhrases = { ...source, phrases: { "2:1": { words: [2] } } };
+    expect(presetSettings(withPhrases)).not.toHaveProperty("phrases");
+  });
+
   it("stores a null reciter when the reciter is not chosen", () => {
     expect(presetSettings(source, false).reciter).toBeNull();
     expect(presetSettings(source).reciter).toBe("Alafasy_128kbps");
@@ -66,6 +77,21 @@ describe("withPreset", () => {
   it("rebases the background onto the target's ayat", () => {
     const applied = withPreset(target, settings);
     expect(applied.backgrounds).toEqual([{ type: "color", fromAyah: 10, toAyah: 12, color: "#000000" }]);
+  });
+
+  it("keeps the target's phrase edits", () => {
+    const phrased = { ...target, phrases: { "18:11": { words: [3] } } };
+    expect(withPreset(phrased, settings).phrases).toEqual({ "18:11": { words: [3] } });
+  });
+
+  it("removes the target's background change when the preset has none", () => {
+    const changing = { ...target, backgroundChange: { by: "ayah" as const, seconds: 8 } };
+    expect("backgroundChange" in withPreset(changing, settings)).toBe(false);
+  });
+
+  it("sets the background change when the preset has one", () => {
+    const changing = { ...source, backgroundChange: { by: "ayah" as const, seconds: 8 } };
+    expect(withPreset(target, presetSettings(changing)).backgroundChange).toEqual({ by: "ayah", seconds: 8 });
   });
 
   it("keeps the current reciter when the preset has none", () => {

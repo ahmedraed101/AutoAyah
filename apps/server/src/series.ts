@@ -217,6 +217,7 @@ export class SeriesService {
           pngFrame: undefined,
           pngAyah: undefined,
           backgrounds,
+          backgroundChange: pool ? undefined : series.template.backgroundChange,
         });
         const previous = linkByKey.get(unit.key)?.job_id;
         const job = this.createJob(config, { seriesId: id, unitKey: unit.key });

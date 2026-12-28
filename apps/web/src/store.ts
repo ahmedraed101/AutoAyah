@@ -49,6 +49,8 @@ type State = {
   panel: Panel;
   /** Returns false (and sets `configError`) when the result is not a valid config. */
   setConfig: (patch: Partial<VideoConfig>) => boolean;
+  /** Like `setConfig`, but the patch is computed from the config at the time of the call, so late async results do not overwrite newer edits. */
+  updateConfig: (fn: (c: VideoConfig) => Partial<VideoConfig>) => boolean;
   setNested: <K extends keyof VideoConfig>(key: K, value: VideoConfig[K]) => void;
   setPanel: (p: Panel) => void;
   setTheme: (t: "dark" | "light") => void;
@@ -88,6 +90,10 @@ function normalize(prev: VideoConfig, next: VideoConfig): VideoConfig {
   return { ...next, from: Math.min(from, to), to };
 }
 
+/** A patch value of undefined removes the key, so an optional field is absent rather than undefined (the hash stays stable). */
+const withoutUndefined = (c: VideoConfig): VideoConfig =>
+  Object.fromEntries(Object.entries(c).filter(([, v]) => v !== undefined)) as VideoConfig;
+
 const issueText = (error: { issues: { path: PropertyKey[]; message: string }[] }) =>
   error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
 
@@ -116,7 +122,14 @@ export function createEditorStore(initial?: Partial<Snapshot>): StoreApi<State> 
     lang: stored("aa-lang", ["en", "ar"] as const, "ar"),
     panel: "ayat",
     setConfig: (patch) => {
-      set((s) => apply(s, { ...s.config, ...patch }, patch));
+      set((s) => apply(s, withoutUndefined({ ...s.config, ...patch }), patch));
+      return !get().configError;
+    },
+    updateConfig: (fn) => {
+      set((s) => {
+        const patch = fn(s.config);
+        return apply(s, withoutUndefined({ ...s.config, ...patch }), patch);
+      });
       return !get().configError;
     },
     setNested: (key, value) => set((s) => apply(s, { ...s.config, [key]: value })),

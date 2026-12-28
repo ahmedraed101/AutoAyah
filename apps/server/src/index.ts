@@ -40,6 +40,7 @@ import {
   detectorStatus,
   ensureAmbienceFiles,
   searchMedia,
+  stockProviders,
   trackUnsplashDownload,
   warmDetector,
 } from "@autoayah/media";
@@ -48,7 +49,7 @@ import { openDb } from "./db/index.js";
 import { DownloadManager, DownloadRequestSchema } from "./downloads.js";
 import { LEGACY_DEFAULT_SECRET, loadEnv } from "./env.js";
 import { errorMessage, handle, notFound } from "./http.js";
-import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, backgroundKey, previewKey } from "./media-library.js";
+import { BACKGROUND_ROUTE, MediaLibrary, PREVIEW_ROUTE, UNSPLASH_VIDEO_MESSAGE, backgroundKey, previewKey } from "./media-library.js";
 import { mountMcp } from "./mcp.js";
 import { outputFiles, thumbRoute } from "./mediaRoutes.js";
 import { openApiSpec } from "./openapi.js";
@@ -984,8 +985,11 @@ app.post(
     const kind = mediaKind(req.body?.kind);
     const page = Math.min(50, Math.max(1, Math.floor(Number(req.body?.page) || 1)));
     const keys = stockKeys(req.body);
-    if (!keys.pexels && !keys.unsplash && !keys.pixabay) throw new Error("Add at least one stock media API key in Settings");
-    const found = await searchMedia(keys, query, kind, page);
+    if (!stockProviders(keys, kind).length) {
+      throw new Error(kind === "video" && keys.unsplash ? UNSPLASH_VIDEO_MESSAGE : "Add at least one stock media API key in Settings");
+    }
+    const portrait = req.body?.portrait === true;
+    const found = await searchMedia(keys, query, kind, page, portrait);
     const { items: results, unchecked } = await mediaLibrary.admit(found.results, kind);
     res.json({ results, unchecked, page, hasMore: found.hasMore && page < 50, detector: detectorStatus(), ambience: BUNDLED_AMBIENCE });
   }),

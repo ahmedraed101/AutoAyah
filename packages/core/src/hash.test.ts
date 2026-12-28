@@ -14,4 +14,9 @@ describe("hashConfig", () => {
     const b = VideoConfigSchema.parse({ surah: 1, from: 1, to: 2, reciter: "Alafasy_128kbps" });
     expect(hashConfig(a)).not.toBe(hashConfig(b));
   });
+
+  it("parses a config without a background change to no backgroundChange key", () => {
+    const c = VideoConfigSchema.parse({ surah: 1, from: 1, to: 1, reciter: "Alafasy_128kbps" });
+    expect(c).not.toHaveProperty("backgroundChange");
+  });
 });

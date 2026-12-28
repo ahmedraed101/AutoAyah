@@ -23,11 +23,12 @@ pnpm dev
 
 ## Features
 
-- Modes: ayah, ayah + tafsir, Mushaf page (the scanned printed Madani page, with the current ayah highlighted on the scan), word highlight (real word timings only; unavailable for reciters without them)
+- Modes: ayah, ayah + tafsir, Mushaf page (the scanned printed Madani page, with the current ayah highlighted on the scan), word highlight (real word timings only; unavailable for reciters without them), phrases (one phrase at a time as recited, with the matching translation slice; estimated timing when the reciter has no word timings)
 - Aspects: 9:16, 16:9, 1:1, 4:5
 - Timing: continuous or reading pause (fast/slow/very slow) + per-ayah overrides
 - Mushaf-style design: ornamental surah banner, tajweed-colored Uthmani text, ayah medallion, tafsir card (light by default, dark theme available)
-- Stock images/videos (Pexels/Unsplash/Pixabay) with people filtered out: tag/keyword blocklist plus an on-device person detector (TensorFlow.js, WASM backend — no native addon)
+- Several photos and videos in turn with crossfades (by time, when each video ends, or each ayah), and preview any stock or uploaded background before choosing it
+- Stock images/videos (Pexels/Unsplash/Pixabay; video backgrounds need a Pexels or Pixabay key, as Unsplash only has photos) with people filtered out: tag/keyword blocklist plus an on-device person detector (TensorFlow.js, WASM backend — no native addon)
 - Audio mix: recitation (cached locally), generated ambience loops (rain, wind, ocean, forest), optional background-video sound (off by default)
 - Local-first data cache; Downloads page in self-hosted mode
 - SQLite render queue with SSE progress

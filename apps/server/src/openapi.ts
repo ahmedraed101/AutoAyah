@@ -86,6 +86,7 @@ export function openApiSpec(publicUrl: string) {
                     query: { type: "string" },
                     kind: { type: "string", enum: ["image", "video"] },
                     page: { type: "integer", minimum: 1, maximum: 50, default: 1 },
+                    portrait: { type: "boolean", default: false, description: "Ask providers for portrait (vertical) results" },
                     keys: { type: "object" },
                   },
                 },

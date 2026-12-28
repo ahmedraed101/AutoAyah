@@ -69,7 +69,7 @@ export function videoCaption(config: VideoConfig, surahs: Surah[], catalog: Cata
   }
   if (division) range = `${division} (${range})`;
 
-  const tafsir = config.tafsir ? entryName(catalog.tafsirs, config.tafsir, lang) : undefined;
+  const tafsir = config.tafsir && config.mode !== "phrases" ? entryName(catalog.tafsirs, config.tafsir, lang) : undefined;
   const translation = config.translation ? entryName(catalog.translations, config.translation, lang) : undefined;
   const highlight = needsWordTimings(config.mode);
   const reciter = reciterParts(entryName(catalog.reciters, config.reciter, lang), ar);
