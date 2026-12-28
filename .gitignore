@@ -1,14 +1,41 @@
+# Dependencies
 node_modules
+.pnpm-store
+
+# Build output
 dist
+apps/web/dev-dist
+*.tsbuildinfo
+.turbo
+.vite
+
+# Videos, database, uploads and cache made by the app
 out
 /data/
 apps/*/data/
+*.db
+*.db-shm
+*.db-wal
+
+# Keys and local settings
 .secret
-.DS_Store
 .env
-*.log
-.turbo
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Test output
 coverage
 playwright-report
 test-results
-apps/web/dev-dist
+
+# Logs
+*.log
+
+# Editor, OS and AI tool files
+.DS_Store
+.idea
+.vscode
+*.swp
+.claude/
